@@ -148,7 +148,7 @@ export default function TransferTableModal({
 
   return (
     <div className="fixed inset-0 z-50 modal-overlay flex items-center justify-center p-4">
-      <div className="glass-card-elevated rounded-2xl border border-border w-full max-w-lg slide-up max-h-[90vh] flex flex-col">
+      <div className="glass-card-elevated rounded-2xl border border-border w-full max-w-5xl slide-up max-h-[92vh] flex flex-col">
         <div className="flex items-center justify-between p-5 border-b border-border">
           <div className="flex items-center gap-3">
             <div className="w-9 h-9 rounded-xl bg-violet-500/20 border border-violet-500/30 flex items-center justify-center">
@@ -171,16 +171,16 @@ export default function TransferTableModal({
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto scrollbar-thin p-5 space-y-4">
-          <div>
-            <p className="text-xs font-medium text-muted-foreground mb-2">Zone</p>
+        <div className="flex-1 min-h-0 overflow-hidden flex flex-col gap-4 p-5">
+          <div className="shrink-0">
+            <p className="text-sm font-semibold text-foreground mb-2">Choose a zone</p>
             {zoneGroups.length === 0 ? (
               <div className="flex items-start gap-2 p-3 rounded-xl bg-amber-500/10 border border-amber-500/25 text-xs text-amber-400">
                 <AlertCircle size={14} className="flex-shrink-0 mt-0.5" />
                 <span>No empty tables. Free a table first, or merge into a table that already has a check.</span>
               </div>
             ) : (
-              <div className="flex gap-2 overflow-x-auto scrollbar-thin pb-1">
+              <div className="flex flex-wrap gap-2">
                 {zoneGroups.map((group) => {
                   const on = activeZone?.id === group.id;
                   return (
@@ -191,15 +191,15 @@ export default function TransferTableModal({
                         setZoneId(group.id);
                         setTargetId(null);
                       }}
-                      className={`shrink-0 rounded-full border px-3 py-1.5 text-xs font-semibold transition-all ${
+                      className={`rounded-full border px-3.5 py-2 text-sm font-semibold transition-all ${
                         on
-                          ? 'bg-primary/15 border-primary/40 text-primary'
-                          : 'border-border text-muted-foreground hover:bg-muted/30'
+                          ? 'bg-primary/15 border-primary/50 text-primary'
+                          : 'border-border text-muted-foreground hover:bg-muted/40 hover:text-foreground'
                       }`}
                     >
                       {group.color ? (
                         <span
-                          className="mr-1.5 inline-block h-2 w-2 rounded-full"
+                          className="mr-1.5 inline-block h-2.5 w-2.5 rounded-full"
                           style={{ background: group.color }}
                         />
                       ) : null}
@@ -215,38 +215,40 @@ export default function TransferTableModal({
           </div>
 
           {activeZone && (
-            <div>
-              <p className="text-xs font-medium text-muted-foreground mb-2">
+            <div className="flex-1 min-h-0 flex flex-col">
+              <p className="shrink-0 text-sm font-semibold text-foreground mb-3">
                 Tables in {activeZone.label}
               </p>
-              <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
-                {zoneTables.map((table) => {
-                  const on = targetId === table.id;
-                  const reserved = table.status === 'reserved';
-                  return (
-                    <button
-                      key={table.id}
-                      type="button"
-                      onClick={() => setTargetId(table.id)}
-                      className={`relative rounded-xl border px-2 py-3 text-center transition-all ${
-                        on
-                          ? 'bg-primary/15 border-primary/50 text-primary'
-                          : 'border-border text-foreground hover:bg-muted/30'
-                      }`}
-                    >
-                      <p className="text-sm font-bold leading-none">{tableName(table)}</p>
-                      <p className={`mt-1.5 text-[10px] font-medium uppercase tracking-wide ${
-                        reserved ? 'text-amber-400' : 'text-emerald-400'
-                      }`}
+              <div className="flex-1 min-h-[16rem] overflow-y-auto scrollbar-thin pr-1">
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3">
+                  {zoneTables.map((table) => {
+                    const on = targetId === table.id;
+                    const reserved = table.status === 'reserved';
+                    return (
+                      <button
+                        key={table.id}
+                        type="button"
+                        onClick={() => setTargetId(table.id)}
+                        className={`relative min-h-[6.5rem] rounded-2xl border px-3 py-3 text-center transition-all ${
+                          on
+                            ? 'bg-primary/20 border-primary text-primary shadow-[0_0_0_3px_rgba(56,189,248,0.35)]'
+                            : 'border-border bg-muted/25 text-foreground hover:bg-muted/45 hover:border-primary/40'
+                        }`}
                       >
-                        {reserved ? 'Reserved' : 'Free'}
-                      </p>
-                      {on && (
-                        <Check size={12} className="absolute top-1.5 right-1.5 text-primary" />
-                      )}
-                    </button>
-                  );
-                })}
+                        <p className="text-2xl font-bold leading-none tracking-tight">{tableName(table)}</p>
+                        <span className={`mt-2 inline-flex rounded-full px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide ${
+                          reserved ? 'bg-amber-500/20 text-amber-300' : 'bg-emerald-500/20 text-emerald-300'
+                        }`}
+                        >
+                          {reserved ? 'Reserved' : 'Free'}
+                        </span>
+                        {on && (
+                          <Check size={16} className="absolute top-2 right-2 text-primary" />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             </div>
           )}

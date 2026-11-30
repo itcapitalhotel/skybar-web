@@ -6,7 +6,6 @@ import { TableData, OrderItem, calcOrderTotal } from './floorData';
 import type { UserRole } from '@/lib/api/types';
 import { receiptsApi } from '@/lib/api/client';
 import { getAuthUser } from '@/lib/api/config';
-import { isUserRole } from '@/lib/navRoles';
 import { applyVenueRates, loadVenueRates, DEFAULT_VENUE_RATES } from '@/lib/venueRates';
 import { toast } from 'sonner';
 import BilingualItemName from '@/components/BilingualItemName';
@@ -56,7 +55,6 @@ export default function OrderPanel({
   onOpenSplit,
   onOpenTransfer,
   onOpenPayment,
-  onRequestManagerPin,
   onClearTable,
 }: OrderPanelProps) {
   const [voidTarget, setVoidTarget] = useState<OrderItem | null>(null);
@@ -98,12 +96,8 @@ export default function OrderPanel({
   const total = billed.total;
   const minSpendGap = table.minSpend ? Math.max(0, table.minSpend - subtotal) : 0;
 
-  const canSplit = role === 'Admin' || role === 'Manager' || role === 'Supervisor' || role === 'Service' || role === 'Cashier';
-  const canPay = role === 'Admin' || role === 'Manager' || role === 'Supervisor' || role === 'Service' || role === 'Cashier';
-  const signedInRole = (): UserRole => {
-    const stored = getAuthUser()?.role;
-    return isUserRole(stored) ? stored : role;
-  };
+  const canSplit = role === 'Admin' || role === 'Manager' || role === 'Supervisor' || role === 'Service' || role === 'Bartender' || role === 'Cashier';
+  const canPay = role === 'Admin' || role === 'Manager' || role === 'Supervisor' || role === 'Service' || role === 'Bartender' || role === 'Cashier';
 
   const closeVoidModal = () => {
     if (voiding) return;
@@ -130,12 +124,6 @@ export default function OrderPanel({
     const reason = voidReason.trim();
     if (!reason) return;
     const itemId = voidTarget.id;
-    if (role === 'Bartender') {
-      onRequestManagerPin('Void Item', () => {
-        void runVoid(itemId, reason, true);
-      });
-      return;
-    }
     void runVoid(itemId, reason, false);
   };
 
@@ -197,12 +185,6 @@ export default function OrderPanel({
     }
     if (!reason) return;
     const itemId = decreaseTarget.id;
-    if (role === 'Bartender') {
-      onRequestManagerPin('Decrease quantity', () => {
-        void runDecrease(itemId, qty, reason);
-      });
-      return;
-    }
     void runDecrease(itemId, qty, reason);
   };
 
@@ -229,11 +211,7 @@ export default function OrderPanel({
                   toast.error('No open check on this table');
                   return;
                 }
-                if (signedInRole() === 'Bartender') {
-                  onRequestManagerPin('Change Table', onOpenTransfer);
-                } else {
-                  onOpenTransfer();
-                }
+                onOpenTransfer();
               }}
               className="flex items-center gap-1 px-2 py-1 rounded-lg bg-muted/50 border border-border text-muted-foreground hover:text-foreground hover:border-primary/50 transition-all text-xs"
               title="Move check to another table"
@@ -243,13 +221,7 @@ export default function OrderPanel({
             </button>
             {activeItems.length === 0 ? (
               <button
-                onClick={() => {
-                  if (role === 'Bartender') {
-                    onRequestManagerPin('Clear Table', () => { void onClearTable(); });
-                  } else {
-                    void onClearTable();
-                  }
-                }}
+                onClick={() => { void onClearTable(); }}
                 className="flex items-center gap-1 px-2 py-1 rounded-lg bg-rose-500/10 border border-rose-500/20 text-rose-400 hover:bg-rose-500/20 transition-all text-xs"
               >
                 <Trash2 size={11} />

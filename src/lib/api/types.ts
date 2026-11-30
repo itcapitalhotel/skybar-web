@@ -650,6 +650,7 @@ export interface ItemDiscountLine {
 
 export interface ProcessPaymentResponse {
   paymentId: string;
+  orderId?: string;
   tableId: string;
   method: PaymentMethod;
   total: number;

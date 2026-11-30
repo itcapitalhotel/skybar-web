@@ -12,6 +12,7 @@ export interface ReceiptLineItem {
 
 export interface ReceiptPreviewData {
   paymentId?: string;
+  orderId?: string;
   tableId?: string;
   tableLabel?: string;
   zoneLabel?: string;
@@ -83,6 +84,7 @@ export function mapReceiptApiToPreview(raw: Record<string, unknown>): ReceiptPre
   const method = (raw.method as PaymentMethod) ?? 'card';
   return {
     paymentId: raw.paymentId != null ? String(raw.paymentId) : undefined,
+    orderId: raw.orderId != null ? String(raw.orderId) : raw.order_id != null ? String(raw.order_id) : undefined,
     tableId: raw.tableId != null ? String(raw.tableId) : undefined,
     tableLabel: humanTableName(raw.tableLabel != null ? String(raw.tableLabel) : undefined),
     zoneLabel: raw.zoneLabel != null ? String(raw.zoneLabel) : undefined,
@@ -133,6 +135,8 @@ export function mapProcessPaymentToPreview(res: ProcessPaymentResponse & { items
 /** Demo ticket for Admin → Receipt Layout when no paymentId is loaded. */
 export const SAMPLE_RECEIPT_PREVIEW: ReceiptPreviewData = {
   paymentId: 'preview-sample',
+  orderId: '12',
+  staffName: 'Service',
   tableLabel: 'VIP-03',
   zoneLabel: 'Edge Skyline',
   items: [

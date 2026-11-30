@@ -1,10 +1,18 @@
 'use client';
 
-import React, { useRef, useState, useCallback, useEffect } from 'react';
+import React, { useRef, useState, useCallback, useEffect, useLayoutEffect } from 'react';
 import { TableData, TableShape, ZoneMeta, clampTableScale, formatTimer } from './floorData';
 import { Move, Save, RotateCcw, Users, Clock, DollarSign, Circle, Square, LayoutGrid, ChevronLeft, ChevronRight, ZoomIn, ZoomOut, Maximize2 } from 'lucide-react';
 
 type ZoneFilter = string; // 'all' | zone id from GET /zones
+
+const MIN_ZOOM = 0.15;
+const MAX_ZOOM = 3;
+const ZOOM_STEP = 0.1;
+
+function clampZoom(value: number): number {
+  return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.round(value * 100) / 100));
+}
 
 interface FloorCanvasProps {
   tables: TableData[];
@@ -388,7 +396,12 @@ interface ZonePageProps {
   selectedTableId: string | null;
   editMode: boolean;
   positions: Record<string, { x: number; y: number }>;
-  onPositionChange: (id: string, x: number, y: number) => void;
+  onPositionChange: (
+    id: string,
+    x: number,
+    y: number,
+    shift?: { x: number; y: number; ids: string[] },
+  ) => void;
   onSelectTable: (table: TableData) => void;
   onOpenMenu: (table: TableData) => void;
   onChangeShape?: (id: string, shape: TableShape) => Promise<void>;
@@ -398,14 +411,21 @@ interface ZonePageProps {
   onReset: () => void;
   saving: boolean;
   zoom: number;
+  onZoomChange: (zoom: number) => void;
+  fitRef: React.MutableRefObject<(() => void) | null>;
 }
 
 function ZonePage({
   zone, tables, selectedTableId, editMode, positions,
   onPositionChange, onSelectTable, onOpenMenu, onChangeShape, onChangeScale,
-  hasUnsaved, onSave, onReset, saving, zoom,
+  hasUnsaved, onSave, onReset, saving, zoom, onZoomChange, fitRef,
 }: ZonePageProps) {
   const canvasRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const scrollBoostRef = useRef({ x: 0, y: 0 });
+  const zoomAnchorRef = useRef<{ x: number; y: number; left: number; top: number; from: number } | null>(null);
+  // Extra canvas past the saved size so a left/up drag can scroll into new space.
+  const [extra, setExtra] = useState({ x: 0, y: 0 });
   const [dragging, setDragging] = useState<{
     id: string;
     startX: number;
@@ -432,11 +452,11 @@ function ZonePage({
   const canvasW = Math.max(zone.canvasWidth, ...tables.map(t => {
     const pos = positions[t.id] ?? { x: t.x, y: t.y };
     return pos.x + getTableDimensions(t.shape, t.scale).w + 200;
-  }), 1200);
+  }), 1200) + extra.x;
   const canvasH = Math.max(zone.canvasHeight, ...tables.map(t => {
     const pos = positions[t.id] ?? { x: t.x, y: t.y };
     return pos.y + getTableDimensions(t.shape, t.scale).h + 200;
-  }), 700);
+  }), 700) + extra.y;
 
   const handlePointerDown = useCallback((e: React.PointerEvent, tableId: string) => {
     if (!editModeRef.current) return;
@@ -493,9 +513,36 @@ function ZonePage({
       const scale = zoom > 0 ? zoom : 1;
       const dx = (e.clientX - current.startX) / scale;
       const dy = (e.clientY - current.startY) / scale;
-      const newX = Math.max(10, current.origX + dx);
-      const newY = Math.max(10, current.origY + dy);
-      onPositionChange(current.id, newX, newY);
+      // Right and down already grow the canvas. Past the top or left edge,
+      // shift the whole zone so this table can keep moving and blank space opens.
+      const EDGE = 10;
+      let shiftX = 0;
+      let shiftY = 0;
+      let newX = current.origX + dx;
+      let newY = current.origY + dy;
+      if (newX < EDGE) {
+        shiftX = EDGE - newX;
+        newX = EDGE;
+        current.origX += shiftX;
+      }
+      if (newY < EDGE) {
+        shiftY = EDGE - newY;
+        newY = EDGE;
+        current.origY += shiftY;
+      }
+      if (shiftX || shiftY) {
+        scrollBoostRef.current.x += shiftX;
+        scrollBoostRef.current.y += shiftY;
+        setExtra((prev) => ({ x: prev.x + shiftX, y: prev.y + shiftY }));
+      }
+      onPositionChange(
+        current.id,
+        newX,
+        newY,
+        shiftX || shiftY
+          ? { x: shiftX, y: shiftY, ids: tablesRef.current.map((t) => t.id) }
+          : undefined,
+      );
     };
 
     const onUp = (e: PointerEvent) => {
@@ -513,6 +560,107 @@ function ZonePage({
       window.removeEventListener('pointercancel', onUp);
     };
   }, [dragging, onPositionChange, zoom]);
+
+  // Apply the left/top expansion after the canvas has grown, so the new
+  // space stays under the pointer instead of jumping the other tables.
+  useLayoutEffect(() => {
+    const boost = scrollBoostRef.current;
+    if (!boost.x && !boost.y) return;
+    let el: HTMLElement | null = scrollRef.current;
+    while (el) {
+      const canX = el.scrollWidth > el.clientWidth + 1;
+      const canY = el.scrollHeight > el.clientHeight + 1;
+      if (canX || canY) {
+        if (canX) el.scrollLeft += boost.x * zoom;
+        if (canY) el.scrollTop += boost.y * zoom;
+        break;
+      }
+      el = el.parentElement;
+    }
+    boost.x = 0;
+    boost.y = 0;
+  });
+
+  const fitToView = useCallback(() => {
+    const scroller = scrollRef.current;
+    if (!scroller || canvasW <= 0 || canvasH <= 0) return;
+    const next = clampZoom(Math.min(scroller.clientWidth / canvasW, scroller.clientHeight / canvasH, 1));
+    zoomAnchorRef.current = null;
+    onZoomChange(next);
+    scroller.scrollTo({ left: 0, top: 0 });
+  }, [canvasW, canvasH, onZoomChange]);
+
+  useEffect(() => {
+    fitRef.current = fitToView;
+    return () => {
+      if (fitRef.current === fitToView) fitRef.current = null;
+    };
+  }, [fitRef, fitToView]);
+
+  const zoomRef = useRef(zoom);
+  zoomRef.current = zoom;
+  const onZoomRef = useRef(onZoomChange);
+  onZoomRef.current = onZoomChange;
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    let gestureBase = zoomRef.current;
+
+    const zoomAt = (clientX: number, clientY: number, next: number) => {
+      const current = zoomRef.current;
+      const clamped = clampZoom(next);
+      if (clamped === current) return;
+      const rect = el.getBoundingClientRect();
+      zoomAnchorRef.current = {
+        x: clientX - rect.left + el.scrollLeft,
+        y: clientY - rect.top + el.scrollTop,
+        left: clientX - rect.left,
+        top: clientY - rect.top,
+        from: current,
+      };
+      onZoomRef.current(clamped);
+    };
+
+    const onWheel = (e: WheelEvent) => {
+      if (draggingRef.current) return;
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      const direction = e.deltaY > 0 ? -1 : 1;
+      zoomAt(e.clientX, e.clientY, zoomRef.current + direction * ZOOM_STEP);
+    };
+
+    const onGestureStart = (e: Event) => {
+      e.preventDefault();
+      gestureBase = zoomRef.current;
+    };
+    const onGestureChange = (e: Event) => {
+      e.preventDefault();
+      const scale = (e as unknown as { scale?: number }).scale;
+      if (!scale) return;
+      const rect = el.getBoundingClientRect();
+      zoomAt(rect.left + rect.width / 2, rect.top + rect.height / 2, gestureBase * scale);
+    };
+
+    el.addEventListener('wheel', onWheel, { passive: false });
+    el.addEventListener('gesturestart', onGestureStart, { passive: false });
+    el.addEventListener('gesturechange', onGestureChange, { passive: false });
+    return () => {
+      el.removeEventListener('wheel', onWheel);
+      el.removeEventListener('gesturestart', onGestureStart);
+      el.removeEventListener('gesturechange', onGestureChange);
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    const anchor = zoomAnchorRef.current;
+    const scroller = scrollRef.current;
+    if (!anchor || !scroller || anchor.from <= 0) return;
+    const ratio = zoom / anchor.from;
+    scroller.scrollLeft = anchor.x * ratio - anchor.left;
+    scroller.scrollTop = anchor.y * ratio - anchor.top;
+    zoomAnchorRef.current = null;
+  }, [zoom]);
 
   const gridColor = `rgba(${zone.id === 'vip' ? '245,158,11' : zone.id === 'bar' ? '6,182,212' : zone.id === 'terrace' ? '16,185,129' : '168,85,247'},0.05)`;
 
@@ -570,6 +718,7 @@ function ZonePage({
         }}
       >
         <div
+          ref={scrollRef}
           style={{
             width: '100%',
             height: '100%',
@@ -579,19 +728,28 @@ function ZonePage({
           }}
         >
           <div
+            style={{
+              width: canvasW * zoom,
+              height: canvasH * zoom,
+              minWidth: '100%',
+              minHeight: '100%',
+              position: 'relative',
+            }}
+          >
+          <div
             ref={canvasRef}
             style={{
-              position: 'relative',
+              position: 'absolute',
+              top: 0,
+              left: 0,
               width: canvasW,
               height: canvasH,
-              minWidth: '100%',
               userSelect: 'none',
               WebkitUserSelect: 'none',
               // Allow panning empty canvas; tables use touch-action:none so drag isn't stolen
               touchAction: dragging ? 'none' : 'auto',
               transform: `scale(${zoom})`,
               transformOrigin: 'top left',
-              transition: dragging ? 'none' : 'transform 0.15s ease',
             }}
           >
             <BlueprintBg zoneColor={gridColor} />
@@ -666,6 +824,7 @@ function ZonePage({
               </div>
             )}
           </div>
+          </div>
         </div>
       </div>
     </div>
@@ -696,14 +855,12 @@ export default function FloorCanvas({
   const [saving, setSaving] = useState(false);
   const [activeZoneIdx, setActiveZoneIdx] = useState(0);
   const [zoom, setZoom] = useState(1);
+  const fitRef = useRef<(() => void) | null>(null);
 
-  const MIN_ZOOM = 0.3;
-  const MAX_ZOOM = 2.5;
-  const ZOOM_STEP = 0.15;
-
-  const handleZoomIn = () => setZoom(z => Math.min(MAX_ZOOM, parseFloat((z + ZOOM_STEP).toFixed(2))));
-  const handleZoomOut = () => setZoom(z => Math.max(MIN_ZOOM, parseFloat((z - ZOOM_STEP).toFixed(2))));
+  const handleZoomIn = () => setZoom(z => clampZoom(z + ZOOM_STEP));
+  const handleZoomOut = () => setZoom(z => clampZoom(z - ZOOM_STEP));
   const handleZoomReset = () => setZoom(1);
+  const handleZoomChange = useCallback((value: number) => setZoom(clampZoom(value)), []);
 
   useEffect(() => {
     setPositions(prev => {
@@ -719,8 +876,24 @@ export default function FloorCanvas({
     });
   }, [tables, savedPositions]);
 
-  const handlePositionChange = useCallback((id: string, x: number, y: number) => {
-    setPositions(prev => ({ ...prev, [id]: { x, y } }));
+  const handlePositionChange = useCallback((
+    id: string,
+    x: number,
+    y: number,
+    shift?: { x: number; y: number; ids: string[] },
+  ) => {
+    setPositions(prev => {
+      const next = { ...prev };
+      if (shift && (shift.x || shift.y)) {
+        for (const tid of shift.ids) {
+          const p = next[tid];
+          if (!p || tid === id) continue;
+          next[tid] = { x: p.x + shift.x, y: p.y + shift.y };
+        }
+      }
+      next[id] = { x, y };
+      return next;
+    });
     setHasUnsaved(true);
   }, []);
 
@@ -838,74 +1011,82 @@ export default function FloorCanvas({
         background: 'rgba(15,23,42,0.5)',
         flexShrink: 0,
       }}>
-        <span style={{ fontSize: 10, color: '#475569', fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', marginRight: 2 }}>Zoom</span>
+        <span style={{ fontSize: 10, color: '#94a3b8', fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', marginRight: 2 }}>Zoom</span>
         <button
           onClick={handleZoomOut}
           disabled={zoom <= MIN_ZOOM}
-          title="Zoom Out"
+          title="Zoom out"
           style={{
             display: 'flex', alignItems: 'center', justifyContent: 'center',
-            width: 26, height: 26, borderRadius: 7,
-            background: zoom <= MIN_ZOOM ? 'rgba(100,116,139,0.05)' : 'rgba(100,116,139,0.12)',
-            border: '1px solid rgba(100,116,139,0.2)',
-            color: zoom <= MIN_ZOOM ? '#334155' : '#94a3b8',
+            width: 32, height: 32, borderRadius: 8,
+            background: zoom <= MIN_ZOOM ? 'rgba(100,116,139,0.05)' : 'rgba(100,116,139,0.18)',
+            border: '1px solid rgba(100,116,139,0.35)',
+            color: zoom <= MIN_ZOOM ? '#334155' : '#e2e8f0',
             cursor: zoom <= MIN_ZOOM ? 'not-allowed' : 'pointer',
-            transition: 'all 0.15s',
           }}
         >
-          <ZoomOut size={13} />
+          <ZoomOut size={16} />
         </button>
-        <button
-          onClick={handleZoomReset}
-          title="Reset Zoom to 100%"
-          style={{
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-            padding: '2px 8px', height: 26, borderRadius: 7,
-            background: zoom === 1 ? 'rgba(6,182,212,0.12)' : 'rgba(100,116,139,0.12)',
-            border: `1px solid ${zoom === 1 ? 'rgba(6,182,212,0.3)' : 'rgba(100,116,139,0.2)'}`,
-            color: zoom === 1 ? '#06b6d4' : '#94a3b8',
-            cursor: 'pointer',
-            fontSize: 11,
-            fontWeight: 700,
-            minWidth: 44,
-            transition: 'all 0.15s',
-          }}
-        >
-          {Math.round(zoom * 100)}%
-        </button>
+        <input
+          type="range"
+          min={MIN_ZOOM}
+          max={MAX_ZOOM}
+          step={0.05}
+          value={zoom}
+          aria-label="Floor zoom"
+          onChange={(e) => setZoom(clampZoom(parseFloat(e.target.value)))}
+          style={{ width: 140, accentColor: '#06b6d4', cursor: 'pointer' }}
+        />
         <button
           onClick={handleZoomIn}
           disabled={zoom >= MAX_ZOOM}
-          title="Zoom In"
+          title="Zoom in"
           style={{
             display: 'flex', alignItems: 'center', justifyContent: 'center',
-            width: 26, height: 26, borderRadius: 7,
-            background: zoom >= MAX_ZOOM ? 'rgba(100,116,139,0.05)' : 'rgba(100,116,139,0.12)',
-            border: '1px solid rgba(100,116,139,0.2)',
-            color: zoom >= MAX_ZOOM ? '#334155' : '#94a3b8',
+            width: 32, height: 32, borderRadius: 8,
+            background: zoom >= MAX_ZOOM ? 'rgba(100,116,139,0.05)' : 'rgba(100,116,139,0.18)',
+            border: '1px solid rgba(100,116,139,0.35)',
+            color: zoom >= MAX_ZOOM ? '#334155' : '#e2e8f0',
             cursor: zoom >= MAX_ZOOM ? 'not-allowed' : 'pointer',
-            transition: 'all 0.15s',
           }}
         >
-          <ZoomIn size={13} />
+          <ZoomIn size={16} />
         </button>
-        <div style={{ width: 1, height: 16, background: 'rgba(100,116,139,0.2)', margin: '0 2px' }} />
         <button
           onClick={handleZoomReset}
           title="Reset to 100%"
           style={{
             display: 'flex', alignItems: 'center', justifyContent: 'center',
-            width: 26, height: 26, borderRadius: 7,
-            background: 'rgba(100,116,139,0.12)',
-            border: '1px solid rgba(100,116,139,0.2)',
-            color: '#64748b',
+            padding: '2px 8px', height: 32, borderRadius: 8,
+            background: zoom === 1 ? 'rgba(6,182,212,0.16)' : 'rgba(100,116,139,0.18)',
+            border: `1px solid ${zoom === 1 ? 'rgba(6,182,212,0.45)' : 'rgba(100,116,139,0.35)'}`,
+            color: zoom === 1 ? '#06b6d4' : '#e2e8f0',
             cursor: 'pointer',
-            transition: 'all 0.15s',
+            fontSize: 12,
+            fontWeight: 700,
+            minWidth: 52,
           }}
         >
-          <Maximize2 size={12} />
+          {Math.round(zoom * 100)}%
         </button>
-        <span style={{ fontSize: 9, color: '#334155', marginLeft: 4 }}>Click +/− to zoom the floor plan</span>
+        <button
+          onClick={() => fitRef.current?.()}
+          title="Fit every table on screen"
+          style={{
+            display: 'flex', alignItems: 'center', gap: 4,
+            height: 32, padding: '0 10px', borderRadius: 8,
+            background: 'rgba(6,182,212,0.12)',
+            border: '1px solid rgba(6,182,212,0.35)',
+            color: '#67e8f9',
+            cursor: 'pointer',
+            fontSize: 11,
+            fontWeight: 700,
+          }}
+        >
+          <Maximize2 size={13} />
+          Fit
+        </button>
+        <span style={{ fontSize: 10, color: '#64748b', marginLeft: 4 }}>Ctrl + scroll to zoom</span>
       </div>
 
       {/* Zone blueprint page */}
@@ -926,6 +1107,8 @@ export default function FloorCanvas({
           onReset={handleReset}
           saving={saving}
           zoom={zoom}
+          onZoomChange={handleZoomChange}
+          fitRef={fitRef}
         />
       </div>
     </div>

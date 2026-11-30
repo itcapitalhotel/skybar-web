@@ -17,6 +17,7 @@ import {
 } from '@/lib/splitBillHelpers';
 import { venueGrossMultiplier } from '@/lib/venueRates';
 import { humanTableName } from '@/lib/tableLabels';
+import { visibleTableLabel } from '@/lib/tableName';
 
 interface OrderItem {
   id: string;
@@ -254,6 +255,7 @@ export default function SplitBillModal({
   const [printingCheck, setPrintingCheck] = useState(false);
   const [moveItemIds, setMoveItemIds] = useState<Record<string, boolean>>({});
   const [moveTargetId, setMoveTargetId] = useState<string | null>(null);
+  const [moveZoneId, setMoveZoneId] = useState<string | null>(null);
   const [floorTables, setFloorTables] = useState<TableData[]>(tablesProp ?? []);
   const [floorZones, setFloorZones] = useState<ZoneData[]>(zonesProp ?? []);
 
@@ -323,8 +325,67 @@ export default function SplitBillModal({
     [floorTables, tableId],
   );
 
+  const moveZoneGroups = useMemo(() => {
+    const byId = new Map<string, { id: string; label: string; color?: string; tables: TableData[] }>();
+    for (const table of moveDestinations) {
+      const match = findZone(floorZones, table.zone);
+      const id = match?.id ?? (table.zone || 'other');
+      const bucket = byId.get(id) ?? {
+        id,
+        label: match?.label || table.zone || 'Zone',
+        color: match?.color,
+        tables: [],
+      };
+      bucket.tables.push(table);
+      byId.set(id, bucket);
+    }
+    const order = floorZones.map((zone) => zone.id);
+    return [...byId.values()]
+      .map((group) => ({
+        ...group,
+        tables: [...group.tables].sort((a, b) =>
+          (visibleTableLabel(a.label) || a.label).localeCompare(
+            visibleTableLabel(b.label) || b.label,
+            undefined,
+            { numeric: true, sensitivity: 'base' },
+          ),
+        ),
+      }))
+      .sort((a, b) => {
+        const ai = order.indexOf(a.id);
+        const bi = order.indexOf(b.id);
+        return (ai === -1 ? 99 : ai) - (bi === -1 ? 99 : bi);
+      });
+  }, [moveDestinations, floorZones]);
+
   const selectedMoveCount = items.filter((it) => moveItemIds[it.id]).length;
-  const zoneLabel = (zoneId: string) => findZone(floorZones, zoneId)?.label || zoneId || 'Zone';
+  const destTableName = (table: TableData) => visibleTableLabel(table.label) || table.label || 'Table';
+  const sourceZoneId = useMemo(() => {
+    const source = floorTables.find((table) => table.id === tableId);
+    if (!source) return null;
+    return findZone(floorZones, source.zone)?.id ?? source.zone ?? null;
+  }, [floorTables, floorZones, tableId]);
+
+  useEffect(() => {
+    if (!isOpen) {
+      setMoveZoneId(null);
+      return;
+    }
+    setMoveZoneId((current) => {
+      if (current && moveZoneGroups.some((group) => group.id === current)) return current;
+      const preferred = moveZoneGroups.find((group) => group.id === sourceZoneId) ?? moveZoneGroups[0];
+      return preferred?.id ?? null;
+    });
+  }, [isOpen, sourceZoneId, moveZoneGroups]);
+
+  const activeMoveZone = moveZoneGroups.find((group) => group.id === moveZoneId) ?? moveZoneGroups[0];
+  const visibleMoveTables = activeMoveZone?.tables ?? [];
+  const destStatusMeta = (status: string) => {
+    if (status === 'available') return { label: 'Free', className: 'bg-emerald-500/20 text-emerald-300' };
+    if (status === 'bill') return { label: 'Bill', className: 'bg-amber-500/20 text-amber-300' };
+    if (status === 'occupied') return { label: 'Seated', className: 'bg-sky-500/20 text-sky-300' };
+    return { label: status || 'Table', className: 'bg-muted text-muted-foreground' };
+  };
 
   const unitsSignature = useMemo(
     () => splitUnits.map((u) => u.key).join('|'),
@@ -1167,14 +1228,18 @@ export default function SplitBillModal({
 
   return (
     <div className="fixed inset-0 z-50 modal-overlay flex items-center justify-center p-4">
-      <div className="glass-card-elevated rounded-2xl border border-border w-full max-w-lg slide-up max-h-[90vh] flex flex-col">
+      <div className={`glass-card-elevated rounded-2xl border border-border w-full slide-up max-h-[92vh] flex flex-col ${
+        mode === 'totable' ? 'max-w-6xl' : 'max-w-lg'
+      }`}>
         <div className="flex items-center justify-between p-5 border-b border-border">
           <div className="flex items-center gap-3">
             <div className="w-9 h-9 rounded-xl bg-cyan-500/20 border border-cyan-500/30 flex items-center justify-center">
               <SplitSquareHorizontal size={16} className="text-cyan-400" />
             </div>
             <div>
-              <h3 className="text-base font-semibold text-foreground">Split Bill</h3>
+              <h3 className="text-base font-semibold text-foreground">
+                {mode === 'totable' ? 'Move items to table' : 'Split Bill'}
+              </h3>
               <p className="text-xs text-muted-foreground">
                 Table {displayTable} · ${total.toFixed(2)} total
                 {mode !== 'totable' && mode !== 'amount' ? ` → ${checkLabels.join(', ')}` : ''}
@@ -1186,7 +1251,9 @@ export default function SplitBillModal({
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto scrollbar-thin p-5 space-y-5">
+        <div className={mode === 'totable'
+          ? 'flex-1 min-h-0 overflow-hidden flex flex-col gap-4 p-4 sm:p-5'
+          : 'flex-1 overflow-y-auto scrollbar-thin p-5 space-y-5'}>
           <div className="grid grid-cols-4 gap-2">
             {([
               { id: 'equal' as const, label: 'Equal', icon: Users },
@@ -1316,16 +1383,13 @@ export default function SplitBillModal({
           )}
 
           {mode === 'totable' && (
-            <div className="space-y-4 fade-in">
-              <div>
-                <p className="text-xs text-muted-foreground font-medium mb-2">
+            <div className="fade-in flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[minmax(200px,240px)_1fr] gap-4">
+              <div className="min-h-0 flex flex-col">
+                <p className="text-xs text-muted-foreground font-medium mb-2 shrink-0">
                   Items to move
                   {selectedMoveCount > 0 ? ` · ${selectedMoveCount} selected` : ''}
                 </p>
-                <p className="text-[10px] text-muted-foreground mb-2">
-                  Tap items to send them to another table. The rest stay on this check.
-                </p>
-                <div className="space-y-2">
+                <div className="space-y-2 flex-1 min-h-[8rem] max-h-40 lg:max-h-none overflow-y-auto scrollbar-thin pr-1">
                   {items.map((it) => {
                     const on = !!moveItemIds[it.id];
                     return (
@@ -1356,33 +1420,77 @@ export default function SplitBillModal({
                   })}
                 </div>
               </div>
-              <div>
-                <p className="text-xs text-muted-foreground font-medium mb-2">Destination table</p>
+              <div className="min-h-0 flex flex-col">
+                <div className="shrink-0 mb-3">
+                  <div className="flex items-center justify-between gap-2 mb-2">
+                    <p className="text-sm font-semibold text-foreground">Choose a table</p>
+                    {moveTargetId ? (
+                      <p className="text-sm font-bold text-primary shrink-0">
+                        {destTableName(moveDestinations.find((t) => t.id === moveTargetId) ?? { label: '' } as TableData)}
+                      </p>
+                    ) : (
+                      <p className="text-xs text-muted-foreground">Tap a table</p>
+                    )}
+                  </div>
+                  {moveZoneGroups.length > 0 ? (
+                    <div className="flex flex-wrap gap-2">
+                      {moveZoneGroups.map((group) => {
+                        const on = activeMoveZone?.id === group.id;
+                        return (
+                          <button
+                            key={`move-zone-chip-${group.id}`}
+                            type="button"
+                            onClick={() => setMoveZoneId(group.id)}
+                            className={`rounded-full border px-3.5 py-2 text-sm font-semibold transition-all ${
+                              on
+                                ? 'bg-primary/15 border-primary/50 text-primary'
+                                : 'border-border text-muted-foreground hover:bg-muted/40 hover:text-foreground'
+                            }`}
+                          >
+                            {group.color ? (
+                              <span className="mr-1.5 inline-block h-2.5 w-2.5 rounded-full" style={{ background: group.color }} />
+                            ) : null}
+                            {group.label}
+                            <span className="ml-1.5 tabular-nums">{group.tables.length}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : null}
+                </div>
                 {moveDestinations.length === 0 ? (
-                  <p className="text-xs text-amber-400">No other tables available</p>
+                  <p className="text-sm text-amber-400">No other tables available</p>
                 ) : (
-                  <div className="max-h-44 overflow-y-auto space-y-2">
-                    {moveDestinations.map((t) => (
-                      <button
-                        key={t.id}
-                        type="button"
-                        onClick={() => setMoveTargetId(t.id)}
-                        className={`w-full flex items-center justify-between p-3 rounded-xl border text-left transition-all ${
-                          moveTargetId === t.id
-                            ? 'bg-primary/15 border-primary/40 text-primary'
-                            : 'border-border text-foreground hover:bg-muted/30'
-                        }`}
-                      >
-                        <div>
-                          <p className="text-sm font-semibold">{t.label}</p>
-                          <p className="text-xs text-muted-foreground">
-                            {zoneLabel(t.zone)} · {t.status}
-                            {t.orderTotal > 0 ? ` · $${Number(t.orderTotal).toFixed(2)}` : ''}
-                          </p>
-                        </div>
-                        {moveTargetId === t.id && <Check size={16} className="text-primary flex-shrink-0" />}
-                      </button>
-                    ))}
+                  <div className="flex-1 min-h-[16rem] overflow-y-auto scrollbar-thin pr-1">
+                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3">
+                      {visibleMoveTables.map((t) => {
+                        const on = moveTargetId === t.id;
+                        const status = destStatusMeta(t.status);
+                        return (
+                          <button
+                            key={t.id}
+                            type="button"
+                            onClick={() => setMoveTargetId(t.id)}
+                            className={`relative min-h-[6.5rem] rounded-2xl border px-3 py-3 text-center transition-all ${
+                              on
+                                ? 'bg-primary/20 border-primary text-primary shadow-[0_0_0_3px_rgba(56,189,248,0.35)]'
+                                : 'border-border bg-muted/25 text-foreground hover:bg-muted/45 hover:border-primary/40'
+                            }`}
+                          >
+                            <p className="text-2xl font-bold leading-none tracking-tight">{destTableName(t)}</p>
+                            <span className={`mt-2 inline-flex rounded-full px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide ${status.className}`}>
+                              {status.label}
+                            </span>
+                            {t.orderTotal > 0 ? (
+                              <p className="mt-1 text-xs text-muted-foreground text-tabular">
+                                ${Number(t.orderTotal).toFixed(2)}
+                              </p>
+                            ) : null}
+                            {on && <Check size={16} className="absolute top-2 right-2 text-primary" />}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                 )}
               </div>

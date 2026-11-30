@@ -65,8 +65,8 @@ const DEFAULT_CONFIG: ConfigState = {
   reportPrinterIp: '',
   reportPrinterPort: '9100',
   houseRules: `Welcome to NAKNAK POS.\n\n1. Minimum spend applies to all VIP and Cabana tables.\n2. Management reserves the right to refuse service.\n3. No outside food or beverages permitted.\n4. Dress code strictly enforced — smart casual required.\n5. Last orders at 1:30 AM. Venue closes at 2:00 AM.\n6. All prices include applicable taxes and service charge.\n7. Guests are responsible for their personal belongings.\n8. Photography for personal use only — no commercial shoots without prior approval.`,
-  receiptHeader: 'Wyndham Grand Phnom Penh Capital\nLeGrand Skybar',
-  receiptFooter: 'Thank you for visiting NAKNAK POS!',
+  receiptHeader: 'Wyndham Grand Phnom Penh Capital\nLeGrand Skybar\n103 Preah Monivong Blvd (93), Phnom Penh 120210',
+  receiptFooter: 'Thank you, see you again soon!',
 };
 
 function isDraftZonePrinterId(printerId: string): boolean {

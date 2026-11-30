@@ -121,7 +121,7 @@ export default function PostItemsPage() {
       ]);
       setItems(menuData);
       setCategories(
-        categoryData.sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)),
+        [...categoryData].sort((a, b) => compareMenuItemId(a.id, b.id)),
       );
     } catch {
       setItems([]);
@@ -180,7 +180,7 @@ export default function PostItemsPage() {
     setEditingItem(null);
     setForm({
       ...EMPTY_FORM,
-      categoryId: activeCategories[0]?.id ?? '',
+      categoryId: activeCategories[activeCategories.length - 1]?.id ?? '',
       sizes: [newSizeRow('Single', ''), newSizeRow('Double', '')],
     });
     setDrawerOpen(true);
@@ -217,7 +217,7 @@ export default function PostItemsPage() {
         isActive: true,
       });
       setCategories((prev) =>
-        [...prev, created].sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)),
+        [...prev, created].sort((a, b) => compareMenuItemId(a.id, b.id)),
       );
       setForm((p) => ({ ...p, categoryId: created.id }));
       setQuickCategoryLabel('');
@@ -248,6 +248,7 @@ export default function PostItemsPage() {
       } else {
         const created = await menuApi.create(payload);
         setItems((prev) => [created, ...prev]);
+        if (created.categoryId) setFilterCategory(created.categoryId);
         toast.success('Menu item posted');
       }
       setDrawerOpen(false);

@@ -17,6 +17,7 @@ import {
   categoryTypeLabel,
 } from '@/lib/menuCategory';
 import { toast } from 'sonner';
+import { compareMenuItemId } from '@/lib/api/mappers';
 
 const ICON_PRESETS = ['🍹', '🥃', '🍾', '🍺', '🍽️', '💨', '🍸', '🧃', '🍔', '☕'];
 
@@ -52,7 +53,7 @@ export default function MenuCategoriesPage() {
     setLoading(true);
     try {
       const data = await menuCategoryApi.list();
-      setCategories(data.sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)));
+      setCategories([...data].sort((a, b) => compareMenuItemId(a.id, b.id)));
     } catch {
       setCategories([]);
       toast.error('Failed to load categories');
@@ -131,13 +132,13 @@ export default function MenuCategoriesPage() {
         setCategories((prev) =>
           prev
             .map((c) => (c.id === editingCategory.id ? updated : c))
-            .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)),
+            .sort((a, b) => compareMenuItemId(a.id, b.id)),
         );
         toast.success('Category updated');
       } else {
         const created = await menuCategoryApi.create(payload);
         setCategories((prev) =>
-          [...prev, created].sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)),
+          [...prev, created].sort((a, b) => compareMenuItemId(a.id, b.id)),
         );
         toast.success('Category created');
       }

@@ -465,8 +465,8 @@ export default function FloorMapClient() {
     const pollId = setInterval(poll, 15000);
     document.addEventListener('visibilitychange', poll);
     const prefetchMenu = () => {
-      void menuApi.categories();
-      void menuApi.items();
+      void menuApi.categories().catch(() => {});
+      void menuApi.items().catch(() => {});
     };
     let cancelPrefetch = () => {};
     if (typeof requestIdleCallback === 'function') {

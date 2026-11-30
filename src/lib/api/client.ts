@@ -89,6 +89,14 @@ function invalidateResponseCache(path: string) {
   }
 }
 
+function isPublicApi(method: string, path: string): boolean {
+  if (method === 'POST' && (path === '/auth/login' || path === '/auth/refresh' || path === '/auth/manager-pin/verify')) {
+    return true;
+  }
+  if (method === 'GET' && (path === '/staff' || path === '/health')) return true;
+  return method === 'POST' && /^\/staff\/[^/]+\/pin\/verify$/.test(path);
+}
+
 async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const { method = 'GET', body, params } = options;
   const token = getAuthToken();
@@ -112,28 +120,42 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   if (token) headers['Authorization'] = `Bearer ${token}`;
 
+  if (!token && !isPublicApi(method, path) && typeof window !== 'undefined') {
+    if (!window.location.pathname.startsWith('/login')) {
+      window.location.replace('/login');
+    }
+    throw new Error('Authentication required');
+  }
+
   const pending = fetch(url, {
     method,
     headers,
     body: body !== undefined ? JSON.stringify(body) : undefined,
   }).then(async (res) => {
-    if (!res.ok) {
-      if (res.status === 401 && typeof window !== 'undefined') {
-        responseCache.clear();
-        clearAuthToken();
-        if (!window.location.pathname.startsWith('/login')) {
-          window.location.replace('/login');
-        }
-      }
+      if (!res.ok) {
+        let errorMessage = `API error ${res.status}: ${res.statusText} (${method} ${path})`;
+        let parsedMessage = '';
+        try {
+          const errBody = await res.json() as { message?: string; error?: string };
+          const fromBody = errBody?.message ?? errBody?.error;
+          if (typeof fromBody === 'string' && fromBody.trim()) {
+            parsedMessage = fromBody.trim();
+            errorMessage = parsedMessage;
+          }
+        } catch { /* keep the status line */ }
 
-      let errorMessage = `API error ${res.status}: ${res.statusText} (${method} ${path})`;
-      try {
-        const errBody = await res.json() as { message?: string; error?: string };
-        const fromBody = errBody?.message ?? errBody?.error;
-        if (typeof fromBody === 'string' && fromBody.trim()) errorMessage = fromBody;
-      } catch { /* keep the status line */ }
-      return Promise.reject(new Error(errorMessage));
-    }
+        const lostSession = Boolean(token)
+          && !isPublicApi(method, path)
+          && (res.status === 401 || parsedMessage === 'Authentication required');
+        if (lostSession && typeof window !== 'undefined') {
+          responseCache.clear();
+          clearAuthToken();
+          if (!window.location.pathname.startsWith('/login')) {
+            window.location.replace('/login');
+          }
+        }
+        throw new Error(errorMessage);
+      }
 
     if (res.status === 204) return undefined as unknown as T;
     return res.json() as Promise<T>;
