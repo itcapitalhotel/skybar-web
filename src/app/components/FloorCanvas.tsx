@@ -1,7 +1,8 @@
 'use client';
 
 import React, { useRef, useState, useCallback, useEffect, useLayoutEffect } from 'react';
-import { TableData, TableShape, ZoneMeta, clampTableScale, formatTimer } from './floorData';
+import { TableData, TableShape, ZoneLayoutObject, ZoneMeta, clampTableScale, formatTimer } from './floorData';
+import { LayoutToolBar, ZoneLayoutLayer, type LayoutTool } from './ZoneLayoutLayer';
 import { Move, Save, RotateCcw, Users, Clock, DollarSign, Circle, Square, LayoutGrid, ChevronLeft, ChevronRight, ZoomIn, ZoomOut, Maximize2 } from 'lucide-react';
 
 type ZoneFilter = string; // 'all' | zone id from GET /zones
@@ -29,6 +30,7 @@ interface FloorCanvasProps {
   onChangeScale?: (tableId: string, scale: number) => Promise<void>;
   /** Zone currently drawn on the canvas (so Add Table targets Lounge, not the first zone). */
   onActiveZoneChange?: (zoneId: string) => void;
+  onSaveLayout?: (zoneId: string, objects: ZoneLayoutObject[]) => Promise<void>;
 }
 
 const STATUS_COLORS: Record<string, { ring: string; bg: string; label: string; text: string; glow: string }> = {
@@ -413,12 +415,18 @@ interface ZonePageProps {
   zoom: number;
   onZoomChange: (zoom: number) => void;
   fitRef: React.MutableRefObject<(() => void) | null>;
+  layoutObjects: ZoneLayoutObject[];
+  layoutTool: LayoutTool;
+  selectedLayoutId: string | null;
+  onSelectLayout: (id: string | null) => void;
+  onChangeLayout: (next: ZoneLayoutObject[]) => void;
 }
 
 function ZonePage({
   zone, tables, selectedTableId, editMode, positions,
   onPositionChange, onSelectTable, onOpenMenu, onChangeShape, onChangeScale,
   hasUnsaved, onSave, onReset, saving, zoom, onZoomChange, fitRef,
+  layoutObjects, layoutTool, selectedLayoutId, onSelectLayout, onChangeLayout,
 }: ZonePageProps) {
   const canvasRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -452,11 +460,11 @@ function ZonePage({
   const canvasW = Math.max(zone.canvasWidth, ...tables.map(t => {
     const pos = positions[t.id] ?? { x: t.x, y: t.y };
     return pos.x + getTableDimensions(t.shape, t.scale).w + 200;
-  }), 1200) + extra.x;
+  }), ...layoutObjects.map((s) => s.x + s.w + 80), 1200) + extra.x;
   const canvasH = Math.max(zone.canvasHeight, ...tables.map(t => {
     const pos = positions[t.id] ?? { x: t.x, y: t.y };
     return pos.y + getTableDimensions(t.shape, t.scale).h + 200;
-  }), 700) + extra.y;
+  }), ...layoutObjects.map((s) => s.y + s.h + 80), 700) + extra.y;
 
   const handlePointerDown = useCallback((e: React.PointerEvent, tableId: string) => {
     if (!editModeRef.current) return;
@@ -754,6 +762,17 @@ function ZonePage({
           >
             <BlueprintBg zoneColor={gridColor} />
             <BlueprintCorners color={zone.color} />
+            <ZoneLayoutLayer
+              objects={layoutObjects}
+              zoneColor={zone.color}
+              editMode={editMode}
+              tool={layoutTool}
+              selectedId={selectedLayoutId}
+              onSelect={onSelectLayout}
+              onChange={onChangeLayout}
+              canvasRef={canvasRef}
+              zoom={zoom}
+            />
 
             {/* Zone label watermark */}
             <div style={{
@@ -789,7 +808,7 @@ function ZonePage({
                 pointerEvents: 'none',
               }}>
                 <Move size={10} style={{ color: '#f59e0b' }} />
-                <span style={{ fontSize: 10, color: '#f59e0b', fontWeight: 600 }}>Drag to move · Drag the corner handle to resize · Shape button to change type</span>
+                <span style={{ fontSize: 10, color: '#f59e0b', fontWeight: 600 }}>Draw the room, then drag tables onto it · Save Layout stores this zone</span>
               </div>
             )}
 
@@ -845,6 +864,7 @@ export default function FloorCanvas({
   onChangeShape,
   onChangeScale,
   onActiveZoneChange,
+  onSaveLayout,
 }: FloorCanvasProps) {
   const [positions, setPositions] = useState<Record<string, { x: number; y: number }>>(() => {
     const init: Record<string, { x: number; y: number }> = {};
@@ -856,6 +876,24 @@ export default function FloorCanvas({
   const [activeZoneIdx, setActiveZoneIdx] = useState(0);
   const [zoom, setZoom] = useState(1);
   const fitRef = useRef<(() => void) | null>(null);
+  const [layoutByZone, setLayoutByZone] = useState<Record<string, ZoneLayoutObject[]>>({});
+  const [layoutTool, setLayoutTool] = useState<LayoutTool>('select');
+  const [selectedLayoutId, setSelectedLayoutId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!zones) return;
+    setLayoutByZone((prev) => {
+      const next = { ...prev };
+      let changed = false;
+      for (const z of zones) {
+        if (next[z.id] == null) {
+          next[z.id] = z.layout ?? [];
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [zones]);
 
   const handleZoomIn = () => setZoom(z => clampZoom(z + ZOOM_STEP));
   const handleZoomOut = () => setZoom(z => clampZoom(z - ZOOM_STEP));
@@ -897,23 +935,10 @@ export default function FloorCanvas({
     setHasUnsaved(true);
   }, []);
 
-  const handleSave = async () => {
-    setSaving(true);
-    try {
-      await onUpdatePositions(positions);
-      setHasUnsaved(false);
-    } catch {
-      /* error toast handled in FloorMapClient */
-    } finally {
-      setSaving(false);
-    }
-  };
-  const handleReset = () => {
-    const reset: Record<string, { x: number; y: number }> = {};
-    tables.forEach(t => { reset[t.id] = { x: t.x, y: t.y }; });
-    setPositions(reset);
-    setHasUnsaved(false);
-  };
+  const handleChangeLayout = useCallback((zoneId: string, next: ZoneLayoutObject[]) => {
+    setLayoutByZone((prev) => ({ ...prev, [zoneId]: next }));
+    setHasUnsaved(true);
+  }, []);
 
   // Determine which zones to show. Guard an empty catalog so the page
   // renders while GET /zones is still in flight.
@@ -929,6 +954,31 @@ export default function FloorCanvas({
   }, [currentZone?.id, onActiveZoneChange]);
 
   if (!currentZone) return null;
+
+  const layoutObjects = layoutByZone[currentZone.id] ?? currentZone.layout ?? [];
+
+  const handleSave = async () => {
+    setSaving(true);
+    try {
+      await onUpdatePositions(positions);
+      if (onSaveLayout) {
+        await onSaveLayout(currentZone.id, layoutByZone[currentZone.id] ?? currentZone.layout ?? []);
+      }
+      setHasUnsaved(false);
+    } catch {
+      /* error toast handled in FloorMapClient */
+    } finally {
+      setSaving(false);
+    }
+  };
+  const handleReset = () => {
+    const reset: Record<string, { x: number; y: number }> = {};
+    tables.forEach(t => { reset[t.id] = { x: t.x, y: t.y }; });
+    setPositions(reset);
+    setLayoutByZone(Object.fromEntries((zones ?? []).map((z) => [z.id, z.layout ?? []])));
+    setSelectedLayoutId(null);
+    setHasUnsaved(false);
+  };
 
   const zoneTables = tables.filter((t) => {
     if (t.zone === currentZone.id) return true;
@@ -1087,6 +1137,23 @@ export default function FloorCanvas({
           Fit
         </button>
         <span style={{ fontSize: 10, color: '#64748b', marginLeft: 4 }}>Ctrl + scroll to zoom</span>
+        {editMode ? (
+          <div style={{ marginLeft: 10 }}>
+            <LayoutToolBar
+              tool={layoutTool}
+              onTool={setLayoutTool}
+              selectedId={selectedLayoutId}
+              onDelete={() => {
+                if (!selectedLayoutId || !currentZone) return;
+                handleChangeLayout(
+                  currentZone.id,
+                  (layoutByZone[currentZone.id] ?? currentZone.layout ?? []).filter((o) => o.id !== selectedLayoutId),
+                );
+                setSelectedLayoutId(null);
+              }}
+            />
+          </div>
+        ) : null}
       </div>
 
       {/* Zone blueprint page */}
@@ -1109,6 +1176,11 @@ export default function FloorCanvas({
           zoom={zoom}
           onZoomChange={handleZoomChange}
           fitRef={fitRef}
+          layoutObjects={layoutObjects}
+          layoutTool={layoutTool}
+          selectedLayoutId={selectedLayoutId}
+          onSelectLayout={setSelectedLayoutId}
+          onChangeLayout={(next) => handleChangeLayout(currentZone.id, next)}
         />
       </div>
     </div>

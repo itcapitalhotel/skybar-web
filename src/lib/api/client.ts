@@ -244,6 +244,11 @@ export const zonesApi = {
     if (updated) return updated;
     return zonesApi.get(id);
   },
+  updateLayout: async (id: string, objects: unknown[]) => {
+    const updated = normalizeZone(await put<unknown>(`/zones/${id}/layout`, { objects }));
+    if (updated) return updated;
+    return zonesApi.get(id);
+  },
   delete: (id: string) => del<void>(`/zones/${id}`),
   toggle: async (id: string) => {
     const updated = normalizeZone(await patch<unknown>(`/zones/${id}/toggle`));

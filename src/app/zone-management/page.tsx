@@ -112,6 +112,7 @@ export default function ZoneManagementPage() {
           isActive: true,
           canvasWidth: form.canvasWidth,
           canvasHeight: form.canvasHeight,
+          layout: [],
         };
         setZones(prev => [...prev, newZone]);
       }

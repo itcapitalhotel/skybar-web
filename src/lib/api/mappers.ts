@@ -1,5 +1,5 @@
 import type { ApiMenuItem, MenuItem, ZoneData } from './types';
-import type { ZoneMeta } from '@/app/components/floorData';
+import { parseZoneLayout, type ZoneMeta } from '@/app/components/floorData';
 
 /** Menu ids are numbers stored as text ("1", "2", "10"). Compare the number so 2 stays before 10. */
 export function compareMenuItemId(
@@ -58,6 +58,7 @@ export function zoneToMeta(zone: ZoneData): ZoneMeta {
     description: zone.description,
     canvasWidth: zone.canvasWidth || 1200,
     canvasHeight: zone.canvasHeight || 800,
+    layout: zone.layout ?? [],
   };
 }
 
@@ -84,6 +85,7 @@ export function normalizeZone(raw: unknown): ZoneData | null {
     isActive: active !== false && active !== 'false' && active !== 0,
     canvasWidth: Number(z.canvasWidth ?? z.canvas_width ?? 1200) || 1200,
     canvasHeight: Number(z.canvasHeight ?? z.canvas_height ?? 800) || 800,
+    layout: parseZoneLayout(z.layout ?? z.layoutJson ?? z.layout_json),
   };
 }
 

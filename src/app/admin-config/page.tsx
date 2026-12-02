@@ -1050,7 +1050,7 @@ export default function AdminConfigPage() {
                   <div>
                     <h2 className="text-base font-semibold text-foreground mb-1">Receipt Layout</h2>
                     <p className="text-sm text-muted-foreground">
-                      Customize the receipt header and footer shown on printed guest checks. Use the preview below to review the layout.
+                      Customize the guest receipt header and footer, then pick a ticket below to review bill check, paid receipt, kitchen, cancel, change table, or moving food.
                     </p>
                   </div>
 

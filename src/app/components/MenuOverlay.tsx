@@ -72,6 +72,7 @@ export default function MenuOverlay({
   const chipBarRef = useRef<HTMLDivElement>(null);
   const sectionRefs = useRef(new Map<string, HTMLElement>());
   const spyLockUntil = useRef(0);
+  const [scrollPad, setScrollPad] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -139,6 +140,16 @@ export default function MenuOverlay({
     return { sections, otherItems };
   }, [sortedCategories, menuItems, search]);
 
+  useEffect(() => {
+    const root = menuScrollRef.current;
+    if (!root) return;
+    const apply = () => setScrollPad(Math.max(0, root.clientHeight - 56));
+    apply();
+    const observer = new ResizeObserver(apply);
+    observer.observe(root);
+    return () => observer.disconnect();
+  }, [loadingMenu]);
+
   const syncCategoryFromScroll = () => {
     if (Date.now() < spyLockUntil.current) return;
     const root = menuScrollRef.current;
@@ -152,16 +163,24 @@ export default function MenuOverlay({
     for (const section of menuSections.sections) {
       const el = sectionRefs.current.get(section.cat.id);
       if (!el) continue;
-      if (el.getBoundingClientRect().top - rootTop <= 64) current = section.cat.id;
+      if (el.getBoundingClientRect().top - rootTop <= 8) current = section.cat.id;
     }
     setActiveCategory((prev) => (prev === current ? prev : current));
   };
 
   const selectCategory = (id: string) => {
     setActiveCategory(id);
-    spyLockUntil.current = Date.now() + 700;
     const root = menuScrollRef.current;
     if (!root) return;
+    spyLockUntil.current = Date.now() + 2000;
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      spyLockUntil.current = 0;
+    };
+    root.addEventListener('scrollend', release, { once: true });
+    window.setTimeout(release, 2000);
     if (id === 'All') {
       root.scrollTo({ top: 0, behavior: 'smooth' });
       return;
@@ -169,15 +188,15 @@ export default function MenuOverlay({
     const el = sectionRefs.current.get(id);
     if (!el) return;
     const top = el.getBoundingClientRect().top - root.getBoundingClientRect().top + root.scrollTop;
-    root.scrollTo({ top: Math.max(0, top - 4), behavior: 'smooth' });
+    root.scrollTo({ top: Math.max(0, Math.round(top)), behavior: 'smooth' });
   };
 
   useEffect(() => {
     const bar = chipBarRef.current;
     const chip = bar?.querySelector<HTMLElement>(`[data-category="${CSS.escape(activeCategory)}"]`);
     if (!bar || !chip) return;
-    const left = chip.offsetLeft - (bar.clientWidth - chip.offsetWidth) / 2;
-    bar.scrollTo({ left: Math.max(0, left), behavior: 'smooth' });
+    const left = Math.max(0, chip.offsetLeft - 12);
+    bar.scrollTo({ left, behavior: 'smooth' });
   }, [activeCategory]);
 
   const cartSummary = useMemo(() => {
@@ -328,10 +347,10 @@ export default function MenuOverlay({
                     type="button"
                     data-category="All"
                     onClick={() => selectCategory('All')}
-                    className={`flex-shrink-0 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
+                    className={`flex-shrink-0 px-4 py-2 rounded-xl text-base font-semibold transition-colors ${
                       activeCategory === 'All'
-                        ? 'bg-primary/15 text-primary border border-primary/30'
-                        : 'text-muted-foreground border border-transparent hover:bg-muted/40'
+                        ? 'bg-primary/20 text-primary border border-primary/50'
+                        : 'text-foreground border border-border bg-muted/30 hover:bg-muted/50'
                     }`}
                   >
                     All
@@ -342,10 +361,10 @@ export default function MenuOverlay({
                       type="button"
                       data-category={cat.id}
                       onClick={() => selectCategory(cat.id)}
-                      className={`flex-shrink-0 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
+                      className={`flex-shrink-0 px-4 py-2 rounded-xl text-base font-semibold transition-colors ${
                         activeCategory === cat.id
-                          ? 'bg-primary/15 text-primary border border-primary/30'
-                          : 'text-muted-foreground border border-transparent hover:bg-muted/40'
+                          ? 'bg-primary/20 text-primary border border-primary/50'
+                          : 'text-foreground border border-border bg-muted/30 hover:bg-muted/50'
                       }`}
                     >
                       {cat.icon} {cat.label}
@@ -357,7 +376,7 @@ export default function MenuOverlay({
               <div
                 ref={menuScrollRef}
                 onScroll={syncCategoryFromScroll}
-                className="flex-1 overflow-y-auto p-3 sm:p-4"
+                className="flex-1 overflow-y-auto overflow-anchor-none px-3 sm:px-4"
               >
                 {menuSections.sections.length === 0 && menuSections.otherItems.length === 0 ? (
                   <p className="text-center text-sm text-muted-foreground py-8">
@@ -374,7 +393,7 @@ export default function MenuOverlay({
                       }}
                       className="mb-5"
                     >
-                      <h4 className="sticky top-0 z-10 -mx-3 sm:-mx-4 px-3 sm:px-4 py-2 mb-2 bg-background/95 backdrop-blur-sm text-xs font-semibold text-foreground border-b border-border/60">
+                      <h4 className="sticky top-0 z-10 -mx-3 sm:-mx-4 px-3 sm:px-4 py-2.5 mb-2 bg-background/95 backdrop-blur-sm text-lg font-bold text-primary border-b border-primary/30">
                         {section.cat.icon} {section.cat.label}
                       </h4>
                       <div className="grid grid-cols-2 lg:grid-cols-3 gap-2 sm:gap-3">
@@ -414,7 +433,7 @@ export default function MenuOverlay({
                   ))}
                   {menuSections.otherItems.length > 0 ? (
                     <section className="mb-5">
-                      <h4 className="sticky top-0 z-10 -mx-3 sm:-mx-4 px-3 sm:px-4 py-2 mb-2 bg-background/95 backdrop-blur-sm text-xs font-semibold text-foreground border-b border-border/60">
+                      <h4 className="sticky top-0 z-10 -mx-3 sm:-mx-4 px-3 sm:px-4 py-2.5 mb-2 bg-background/95 backdrop-blur-sm text-lg font-bold text-primary border-b border-primary/30">
                         Other
                       </h4>
                       <div className="grid grid-cols-2 lg:grid-cols-3 gap-2 sm:gap-3">
@@ -440,6 +459,7 @@ export default function MenuOverlay({
                       </div>
                     </section>
                   ) : null}
+                  <div aria-hidden style={{ height: scrollPad }} />
                   </>
                 )}
               </div>

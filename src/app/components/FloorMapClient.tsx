@@ -53,6 +53,7 @@ function toZoneMeta(z: ZoneData): ZoneMeta {
     description: z.description ?? '',
     canvasWidth: z.canvasWidth || 1200,
     canvasHeight: z.canvasHeight || 700,
+    layout: z.layout ?? [],
   };
 }
 
@@ -821,6 +822,18 @@ export default function FloorMapClient() {
     toast.success('Floor layout saved');
   }, [tables]);
 
+  const handleSaveZoneLayout = useCallback(async (zoneId: string, objects: unknown[]) => {
+    try {
+      const updated = await zonesApi.updateLayout(zoneId, objects);
+      setZoneCatalog((prev) => prev.map((z) => (
+        z.id === zoneId ? { ...z, layout: updated.layout ?? objects as typeof z.layout } : z
+      )));
+    } catch {
+      toast.error('Failed to save zone drawing');
+      throw new Error('Failed to save zone drawing');
+    }
+  }, []);
+
   const handleRenameTable = useCallback(async (tableId: string, label: string) => {
     setEditTableSaving(true);
     try {
@@ -1152,7 +1165,7 @@ export default function FloorMapClient() {
           <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-amber-500/5 border border-amber-500/15">
             <PenLine size={12} className="text-amber-400 shrink-0" />
             <span className="text-xs text-amber-400/90">
-              Tap a table to <strong className="text-amber-300">{role === 'Admin' ? 'rename, resize, or delete' : 'rename or resize'}</strong> · Drag to move · Drag the corner handle to resize
+              Draw walls, rooms, bar, and stage on this zone · Drag tables into place · <strong className="text-amber-300">Save Layout</strong> stores the design
             </span>
           </div>
         ) : (
@@ -1181,6 +1194,7 @@ export default function FloorMapClient() {
               onChangeShape={handleChangeShape}
               onChangeScale={handleChangeScale}
               onActiveZoneChange={setVisibleZoneId}
+              onSaveLayout={handleSaveZoneLayout}
             />
           </div>
 

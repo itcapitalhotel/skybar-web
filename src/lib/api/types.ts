@@ -57,6 +57,17 @@ export interface UpdateUserRequest {
 }
 
 // ── Zones ─────────────────────────────────────────────────────────────────────
+export interface ZoneLayoutShape {
+  id: string;
+  kind: 'wall' | 'room' | 'bar' | 'stage' | 'dance' | 'label' | 'circle';
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  label?: string;
+  color?: string;
+}
+
 export interface ZoneData {
   id: string;
   label: string;
@@ -67,6 +78,7 @@ export interface ZoneData {
   isActive: boolean;
   canvasWidth: number;
   canvasHeight: number;
+  layout: ZoneLayoutShape[];
 }
 
 export interface ZonePrinter {

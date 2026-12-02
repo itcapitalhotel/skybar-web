@@ -35,6 +35,19 @@ export function clampTableScale(value: number | null | undefined): number {
   return Math.min(MAX_TABLE_SCALE, Math.max(MIN_TABLE_SCALE, Math.round(n * 100) / 100));
 }
 
+export type LayoutKind = 'wall' | 'room' | 'bar' | 'stage' | 'dance' | 'label' | 'circle';
+
+export interface ZoneLayoutObject {
+  id: string;
+  kind: LayoutKind;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  label?: string;
+  color?: string;
+}
+
 export interface ZoneMeta {
   id: string;
   label: string;
@@ -43,6 +56,41 @@ export interface ZoneMeta {
   description: string;
   canvasWidth: number;
   canvasHeight: number;
+  layout: ZoneLayoutObject[];
+}
+
+const LAYOUT_KINDS: LayoutKind[] = ['wall', 'room', 'bar', 'stage', 'dance', 'label', 'circle'];
+
+export function parseZoneLayout(raw: unknown): ZoneLayoutObject[] {
+  const list = Array.isArray(raw)
+    ? raw
+    : raw && typeof raw === 'object' && Array.isArray((raw as { objects?: unknown }).objects)
+      ? (raw as { objects: unknown[] }).objects
+      : [];
+  return list
+    .map((row) => {
+      if (!row || typeof row !== 'object') return null;
+      const o = row as Record<string, unknown>;
+      const kind = String(o.kind ?? '') as LayoutKind;
+      if (!LAYOUT_KINDS.includes(kind)) return null;
+      const x = Number(o.x);
+      const y = Number(o.y);
+      const w = Number(o.w);
+      const h = Number(o.h);
+      if (![x, y, w, h].every(Number.isFinite)) return null;
+      const item: ZoneLayoutObject = {
+        id: String(o.id ?? `shape-${Math.random().toString(36).slice(2, 9)}`),
+        kind,
+        x,
+        y,
+        w: Math.max(8, w),
+        h: Math.max(8, h),
+      };
+      if (typeof o.label === 'string' && o.label.trim()) item.label = o.label.trim();
+      if (typeof o.color === 'string' && o.color.trim()) item.color = o.color.trim();
+      return item;
+    })
+    .filter((row): row is ZoneLayoutObject => row != null);
 }
 
 export interface OrderItem {
