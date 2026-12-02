@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { X, CreditCard, Banknote, QrCode, BedDouble, CheckCircle2, ChevronRight } from 'lucide-react';
+import { X, CreditCard, Banknote, QrCode, BedDouble, Ticket, CheckCircle2, ChevronRight } from 'lucide-react';
 import { toast } from 'sonner';
 import { menuApi, menuCategoryApi, paymentsApi } from '@/lib/api/client';
 import { applyVenueRates, loadVenueRates, venueGrossMultiplier, DEFAULT_VENUE_RATES } from '@/lib/venueRates';
@@ -526,6 +526,7 @@ export default function PaymentModal({
     { id: 'cash', label: 'Cash', icon: <Banknote size={18} /> },
     { id: 'qr', label: 'QR Code', icon: <QrCode size={18} /> },
     { id: 'room', label: 'Room Charge', icon: <BedDouble size={18} /> },
+    { id: 'ent', label: 'ENT', icon: <Ticket size={18} /> },
   ];
 
   return (
@@ -716,7 +717,7 @@ export default function PaymentModal({
                 Tap one, or tap several. Enter the amount on each method. Cash also has what the guest handed you.
               </p>
             </div>
-            <div className="grid grid-cols-4 gap-1.5 md:gap-2 mb-3">
+            <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5 md:gap-2 mb-3">
               {methods.map(m => {
                 const on = selectedMethods.includes(m.id);
                 return (
@@ -914,6 +915,30 @@ export default function PaymentModal({
                   <QrCode size={72} className="text-gray-900" />
                 </div>
                 <p className="text-xs text-muted-foreground">Scan with payment app</p>
+              </div>
+            )}
+
+            {selectedMethods.includes('ent') && (
+              <div className="mb-4 md:mb-5 fade-in">
+                {mixedTender && (
+                  <div className="w-full mb-2">
+                    <label className="text-xs text-muted-foreground block mb-1.5 font-medium">ENT amount</label>
+                    <div className="relative">
+                      <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground text-sm">$</span>
+                      <input
+                        type="number"
+                        inputMode="decimal"
+                        min={0}
+                        step="0.01"
+                        value={amountFieldValue('ent')}
+                        onChange={(e) => setTenderAmounts((prev) => ({ ...prev, ent: e.target.value }))}
+                        placeholder="0.00"
+                        className="w-full bg-input border border-border rounded-lg pl-7 pr-3 py-2.5 text-foreground text-sm font-semibold text-tabular focus:outline-none focus:border-primary"
+                      />
+                    </div>
+                  </div>
+                )}
+                <p className="text-xs text-muted-foreground text-center">Entertainment account</p>
               </div>
             )}
 

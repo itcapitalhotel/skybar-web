@@ -5,7 +5,7 @@ import { normalizeOrderDetailResponse } from './paymentDetailMapper';
 import type {
   LoginRequest, LoginResponse, ManagerPinVerifyRequest, ManagerPinVerifyResponse,
   StaffUser, CreateUserRequest, UpdateUserRequest,
-  ZoneData, ZonePrinter, CreateZonePrinterRequest, UpdateZonePrinterRequest,
+  ZoneData, ZoneLayoutShape, ZonePrinter, CreateZonePrinterRequest, UpdateZonePrinterRequest,
   CreateZoneKitchenPrinterRequest,
   KitchenPrinter, CategoryPrinterMapping, CategoryPrintersResponse, CategoryKitchenPrinter,
   CreateZoneRequest, UpdateZoneRequest,
@@ -244,8 +244,25 @@ export const zonesApi = {
     if (updated) return updated;
     return zonesApi.get(id);
   },
-  updateLayout: async (id: string, objects: unknown[]) => {
-    const updated = normalizeZone(await put<unknown>(`/zones/${id}/layout`, { objects }));
+  updateLayout: async (id: string, objects: ZoneLayoutShape[]) => {
+    const body = objects.slice(0, 250).map((shape) => {
+      const w = Number(shape.w);
+      const h = Number(shape.h);
+      const size = shape.kind === 'circle' ? Math.max(w, h) : 0;
+      const curve = shape.kind === 'wall' ? Math.round(Number(shape.curve) || 0) : 0;
+      return {
+        id: shape.id,
+        kind: shape.kind,
+        x: Number(shape.x),
+        y: Number(shape.y),
+        w: shape.kind === 'circle' ? size : w,
+        h: shape.kind === 'circle' ? size : h,
+        ...(shape.label ? { label: shape.label } : {}),
+        ...(shape.color ? { color: shape.color } : {}),
+        ...(curve !== 0 ? { curve } : {}),
+      };
+    });
+    const updated = normalizeZone(await put<unknown>(`/zones/${id}/layout`, { objects: body }));
     if (updated) return updated;
     return zonesApi.get(id);
   },

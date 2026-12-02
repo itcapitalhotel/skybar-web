@@ -56,6 +56,7 @@ const PAYMENT_METHODS: { id: PaymentMethod; label: string }[] = [
   { id: 'cash', label: 'Cash' },
   { id: 'qr', label: 'QR' },
   { id: 'room', label: 'Room' },
+  { id: 'ent', label: 'ENT' },
 ];
 
 const CARD_BRANDS = ['Visa', 'Amex', 'Master', 'Union'] as const;
@@ -577,8 +578,8 @@ export default function SplitBillModal({
       });
       return;
     }
-    if (current.length >= 4) {
-      toast.error('Use at most 4 payment methods');
+    if (current.length >= 5) {
+      toast.error('Use at most 5 payment methods');
       return;
     }
     setGuestExtras(prev => {
@@ -1109,7 +1110,7 @@ export default function SplitBillModal({
         </div>
         <p className="text-[10px] text-muted-foreground">
           Amount due ${amountDue.toFixed(2)}
-          {mixed ? ' · enter how much cash, card, QR, or room pays' : ''}
+          {mixed ? ' · enter how much cash, card, QR, room, or ENT pays' : ''}
         </p>
         {mixed && methods.filter((id) => id !== 'cash').map((id) => {
           const part = fields.tenders?.find((t) => t.method === id);

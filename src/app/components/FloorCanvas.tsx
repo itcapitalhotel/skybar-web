@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useRef, useState, useCallback, useEffect, useLayoutEffect } from 'react';
+import { toast } from 'sonner';
 import { TableData, TableShape, ZoneLayoutObject, ZoneMeta, clampTableScale, formatTimer } from './floorData';
 import { LayoutToolBar, ZoneLayoutLayer, type LayoutTool } from './ZoneLayoutLayer';
 import { Move, Save, RotateCcw, Users, Clock, DollarSign, Circle, Square, LayoutGrid, ChevronLeft, ChevronRight, ZoomIn, ZoomOut, Maximize2 } from 'lucide-react';
@@ -883,6 +884,9 @@ export default function FloorCanvas({
   useEffect(() => {
     if (!zones) return;
     setLayoutByZone((prev) => {
+      if (!hasUnsaved) {
+        return Object.fromEntries(zones.map((z) => [z.id, z.layout ?? []]));
+      }
       const next = { ...prev };
       let changed = false;
       for (const z of zones) {
@@ -893,7 +897,7 @@ export default function FloorCanvas({
       }
       return changed ? next : prev;
     });
-  }, [zones]);
+  }, [zones, hasUnsaved]);
 
   const handleZoomIn = () => setZoom(z => clampZoom(z + ZOOM_STEP));
   const handleZoomOut = () => setZoom(z => clampZoom(z - ZOOM_STEP));
@@ -936,6 +940,10 @@ export default function FloorCanvas({
   }, []);
 
   const handleChangeLayout = useCallback((zoneId: string, next: ZoneLayoutObject[]) => {
+    if (next.length > 250) {
+      toast.error('A zone can have at most 250 shapes');
+      return;
+    }
     setLayoutByZone((prev) => ({ ...prev, [zoneId]: next }));
     setHasUnsaved(true);
   }, []);
@@ -962,9 +970,18 @@ export default function FloorCanvas({
     try {
       await onUpdatePositions(positions);
       if (onSaveLayout) {
-        await onSaveLayout(currentZone.id, layoutByZone[currentZone.id] ?? currentZone.layout ?? []);
+        const catalog = zones ?? [];
+        const dirty = catalog.filter((zone) => {
+          const local = layoutByZone[zone.id] ?? zone.layout ?? [];
+          const saved = zone.layout ?? [];
+          return zone.id === currentZone.id || JSON.stringify(local) !== JSON.stringify(saved);
+        });
+        for (const zone of dirty) {
+          await onSaveLayout(zone.id, layoutByZone[zone.id] ?? zone.layout ?? []);
+        }
       }
       setHasUnsaved(false);
+      toast.success('Floor layout saved');
     } catch {
       /* error toast handled in FloorMapClient */
     } finally {

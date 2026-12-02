@@ -66,6 +66,7 @@ export interface ZoneLayoutShape {
   h: number;
   label?: string;
   color?: string;
+  curve?: number;
 }
 
 export interface ZoneData {
@@ -485,7 +486,7 @@ export interface UpdateOrderItemRequest {
 
 /** PATCH /orders/{orderId} — send only the fields that change. The order stays paid. */
 export interface UpdateClosedOrderRequest {
-  method?: 'cash' | 'card' | 'qr' | 'room';
+  method?: 'cash' | 'card' | 'qr' | 'room' | 'ent';
   cardName?: string | null;
   cardNumber?: string | null;
   tip?: number | null;
@@ -595,7 +596,7 @@ export interface MenuItem {
 }
 
 // ── Payments ──────────────────────────────────────────────────────────────────
-export type PaymentMethod = 'cash' | 'card' | 'qr' | 'room';
+export type PaymentMethod = 'cash' | 'card' | 'qr' | 'room' | 'ent';
 
 export interface ProcessPaymentRequest {
   tableId: string;
@@ -614,7 +615,7 @@ export interface ProcessPaymentRequest {
   drinkSubtotal?: number;
   cashTendered?: number | null;
   /**
-   * Mixed tenders on one check (2–4 methods). Amounts must sum to the amount due.
+   * Mixed tenders on one check (2–5 methods). Amounts must sum to the amount due.
    * Cash may send cashTendered greater than amount so the API returns change.
    */
   tenders?: PaymentTender[] | null;
@@ -798,7 +799,7 @@ export interface SplitPaymentLine {
   cardName?: string | null;
   /** Terminal / approval transaction reference when method is card */
   cardNumber?: string | null;
-  /** 2–4 methods for this guest. Omit when the guest uses one method. */
+  /** 2–5 methods for this guest. Omit when the guest uses one method. */
   tenders?: PaymentTender[] | null;
   /** Guest tip for this split — not included in amount */
   tip?: number | null;
@@ -843,6 +844,7 @@ export interface ShiftSummary {
   cardSales: number;
   qrSales: number;
   roomChargeSales: number;
+  entSales: number;
   voids: number;
   discounts: number;
   covers: number;
@@ -886,7 +888,7 @@ export interface RecentTransaction {
   tableId?: string;
   tableLabel: string;
   amount: number;
-  method: 'Cash' | 'Card' | 'QR' | 'Room';
+  method: 'Cash' | 'Card' | 'QR' | 'Room' | 'ENT';
   time: string;
   staff: string;
   items?: number;
@@ -934,7 +936,7 @@ export interface PaymentBreakdown {
   name: string;
   value: number;
   color?: string;
-  /** cash | card | qr | room */
+  /** cash | card | qr | room | ent */
   method?: string;
   /** Visa / Amex / Master / Union when method is card */
   cardName?: string | null;

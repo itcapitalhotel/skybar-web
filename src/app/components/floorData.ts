@@ -46,6 +46,8 @@ export interface ZoneLayoutObject {
   h: number;
   label?: string;
   color?: string;
+  /** Wall bend, in pixels. 0 is straight. */
+  curve?: number;
 }
 
 export interface ZoneMeta {
@@ -78,16 +80,21 @@ export function parseZoneLayout(raw: unknown): ZoneLayoutObject[] {
       const w = Number(o.w);
       const h = Number(o.h);
       if (![x, y, w, h].every(Number.isFinite)) return null;
+      const width = Math.max(8, w);
+      const height = Math.max(8, h);
+      const size = Math.max(width, height);
       const item: ZoneLayoutObject = {
         id: String(o.id ?? `shape-${Math.random().toString(36).slice(2, 9)}`),
         kind,
         x,
         y,
-        w: Math.max(8, w),
-        h: Math.max(8, h),
+        w: kind === 'circle' ? size : width,
+        h: kind === 'circle' ? size : height,
       };
       if (typeof o.label === 'string' && o.label.trim()) item.label = o.label.trim();
       if (typeof o.color === 'string' && o.color.trim()) item.color = o.color.trim();
+      const curve = Number(o.curve);
+      if (Number.isFinite(curve) && curve !== 0) item.curve = Math.round(curve);
       return item;
     })
     .filter((row): row is ZoneLayoutObject => row != null);

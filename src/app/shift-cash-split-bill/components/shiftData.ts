@@ -21,6 +21,7 @@ export const EMPTY_SHIFT: ShiftSummary = {
   cardSales: 0,
   qrSales: 0,
   roomChargeSales: 0,
+  entSales: 0,
   voids: 0,
   discounts: 0,
   covers: 0,
@@ -53,6 +54,7 @@ export function normalizeShift(raw: Record<string, unknown>): ShiftSummary {
     cardSales: num(raw.cardSales ?? raw.card_sales),
     qrSales: num(raw.qrSales ?? raw.qr_sales),
     roomChargeSales: num(raw.roomChargeSales ?? raw.room_charge_sales ?? raw.roomSales),
+    entSales: num(raw.entSales ?? raw.ent_sales),
     voids: num(raw.voids),
     discounts: num(raw.discounts),
     covers: num(raw.covers),
@@ -62,9 +64,11 @@ export function normalizeShift(raw: Record<string, unknown>): ShiftSummary {
 
 export function normalizeTransaction(raw: Record<string, unknown>): RecentTransaction {
   const methodRaw = String(raw.method ?? 'Cash');
-  const method = (['Cash', 'Card', 'QR', 'Room'].includes(methodRaw)
+  const method = (['Cash', 'Card', 'QR', 'Room', 'ENT'].includes(methodRaw)
     ? methodRaw
-    : methodRaw.charAt(0).toUpperCase() + methodRaw.slice(1).toLowerCase()) as RecentTransaction['method'];
+    : methodRaw.toLowerCase() === 'ent'
+      ? 'ENT'
+      : methodRaw.charAt(0).toUpperCase() + methodRaw.slice(1).toLowerCase()) as RecentTransaction['method'];
 
   return {
     id: String(raw.id ?? ''),
@@ -104,6 +108,7 @@ export function paymentBreakdownToTotals(items: PaymentBreakdown[]) {
     card: find(['card']),
     qr: find(['qr', 'mobile']),
     room: find(['room']),
+    ent: find(['ent']),
   };
 }
 

@@ -6,7 +6,7 @@ import { toast } from 'sonner';
 import { ordersApi, orderTypesApi } from '@/lib/api/client';
 import type { OrderDetailsPayment, OrderDetailsResponse, OrderType, UpdateClosedOrderRequest } from '@/lib/api/types';
 
-type PayMethod = 'cash' | 'card' | 'qr' | 'room';
+type PayMethod = 'cash' | 'card' | 'qr' | 'room' | 'ent';
 
 interface FormState {
   paymentId: string;
@@ -33,6 +33,7 @@ const METHODS: { value: PayMethod; label: string }[] = [
   { value: 'card', label: 'Card' },
   { value: 'qr', label: 'QR' },
   { value: 'room', label: 'Room' },
+  { value: 'ent', label: 'ENT' },
 ];
 
 function toMethod(raw?: string | null): PayMethod {
@@ -40,6 +41,7 @@ function toMethod(raw?: string | null): PayMethod {
   if (m.includes('room')) return 'room';
   if (m.includes('card')) return 'card';
   if (m.includes('qr')) return 'qr';
+  if (m === 'ent' || m === 'entertainment') return 'ent';
   return 'cash';
 }
 

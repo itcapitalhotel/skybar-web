@@ -27,6 +27,7 @@ export function paymentMethodDisplay(method: string): string {
   if (m.includes('cash')) return 'cash';
   if (m.includes('card')) return 'card';
   if (m.includes('qr')) return 'qr';
+  if (m === 'ent' || m === 'entertainment') return 'ent';
   return method || '—';
 }
 
@@ -596,6 +597,7 @@ export function tenderDisplayName(method?: string | null, cardName?: string | nu
   if (lower.includes('cash')) return 'Cash';
   if (lower.includes('qr')) return 'QR';
   if (lower.includes('room')) return 'Room';
+  if (lower === 'ent' || lower === 'entertainment') return 'ENT';
   return raw || '—';
 }
 

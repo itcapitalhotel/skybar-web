@@ -52,6 +52,23 @@ function menuItemPriceLabel(item: MenuItem): string {
 
 const cartLineCardClass = 'rounded-xl border border-border bg-background/80 p-2.5 space-y-2';
 
+function categoryNameClass(type: MenuCategory['categoryType'] | undefined, active = false): string {
+  if (type === 'food') {
+    return active
+      ? 'bg-green-500/25 text-green-400 border border-green-400/70'
+      : 'text-green-400 border border-green-500/40 bg-green-500/10 hover:bg-green-500/20';
+  }
+  return active
+    ? 'bg-orange-500/25 text-orange-400 border border-orange-400/70'
+    : 'text-orange-400 border border-orange-500/40 bg-orange-500/10 hover:bg-orange-500/20';
+}
+
+function categoryTitleClass(type: MenuCategory['categoryType'] | undefined): string {
+  return type === 'food'
+    ? 'text-green-400 border-green-400/40'
+    : 'text-orange-400 border-orange-400/40';
+}
+
 export default function MenuOverlay({
   table,
   onClose,
@@ -362,9 +379,7 @@ export default function MenuOverlay({
                       data-category={cat.id}
                       onClick={() => selectCategory(cat.id)}
                       className={`flex-shrink-0 px-4 py-2 rounded-xl text-base font-semibold transition-colors ${
-                        activeCategory === cat.id
-                          ? 'bg-primary/20 text-primary border border-primary/50'
-                          : 'text-foreground border border-border bg-muted/30 hover:bg-muted/50'
+                        categoryNameClass(cat.categoryType, activeCategory === cat.id)
                       }`}
                     >
                       {cat.icon} {cat.label}
@@ -393,7 +408,7 @@ export default function MenuOverlay({
                       }}
                       className="mb-5"
                     >
-                      <h4 className="sticky top-0 z-10 -mx-3 sm:-mx-4 px-3 sm:px-4 py-2.5 mb-2 bg-background/95 backdrop-blur-sm text-lg font-bold text-primary border-b border-primary/30">
+                      <h4 className={`sticky top-0 z-10 -mx-3 sm:-mx-4 px-3 sm:px-4 py-2.5 mb-2 bg-background/95 backdrop-blur-sm text-lg font-bold border-b ${categoryTitleClass(section.cat.categoryType)}`}>
                         {section.cat.icon} {section.cat.label}
                       </h4>
                       <div className="grid grid-cols-2 lg:grid-cols-3 gap-2 sm:gap-3">

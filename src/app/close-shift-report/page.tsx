@@ -54,7 +54,7 @@ export default function CloseShiftReportPage() {
   }, []);
 
   const hasOpenShift = Boolean(shift.shiftId);
-  const totalRevenue = shift.cashSales + shift.cardSales + shift.qrSales + shift.roomChargeSales;
+  const totalRevenue = shift.cashSales + shift.cardSales + shift.qrSales + shift.roomChargeSales + (shift.entSales ?? 0);
   const netRevenue = totalRevenue - shift.discounts;
   const txnCount = shift.transactions ?? transactions.length;
   const avgOrderValue = txnCount > 0 ? netRevenue / txnCount : 0;
@@ -69,6 +69,7 @@ export default function CloseShiftReportPage() {
     { label: 'Card', value: shift.cardSales, pct: totalRevenue > 0 ? (shift.cardSales / totalRevenue) * 100 : 0, method: 'Card' },
     { label: 'QR / Mobile', value: shift.qrSales, pct: totalRevenue > 0 ? (shift.qrSales / totalRevenue) * 100 : 0, method: 'QR' },
     { label: 'Room Charge', value: shift.roomChargeSales, pct: totalRevenue > 0 ? (shift.roomChargeSales / totalRevenue) * 100 : 0, method: 'Room' },
+    { label: 'ENT', value: shift.entSales ?? 0, pct: totalRevenue > 0 ? ((shift.entSales ?? 0) / totalRevenue) * 100 : 0, method: 'ENT' },
   ];
 
   const handlePrint = () => {

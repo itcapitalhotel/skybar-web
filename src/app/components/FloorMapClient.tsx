@@ -17,7 +17,7 @@ const TransferTableModal = dynamic(() => import('@/components/TransferTableModal
 const NewTableDrawer = dynamic(() => import('./NewTableDrawer'));
 const MenuOverlay = dynamic(() => import('./MenuOverlay'));
 const GuestInfoModal = dynamic(() => import('./GuestInfoModal'));
-import { TableData, OrderItem, TableShape, ZoneMeta } from './floorData';
+import { TableData, OrderItem, TableShape, ZoneLayoutObject, ZoneMeta } from './floorData';
 import { tablesApi, ordersApi, zonesApi, bookingsApi, menuApi } from '@/lib/api/client';
 import { applyVenueRates, loadVenueRates, DEFAULT_VENUE_RATES } from '@/lib/venueRates';
 import { getWsBaseUrl } from '@/lib/api/config';
@@ -819,10 +819,9 @@ export default function FloorMapClient() {
       }),
     );
     setSavedPositions(positions);
-    toast.success('Floor layout saved');
   }, [tables]);
 
-  const handleSaveZoneLayout = useCallback(async (zoneId: string, objects: unknown[]) => {
+  const handleSaveZoneLayout = useCallback(async (zoneId: string, objects: ZoneLayoutObject[]) => {
     try {
       const updated = await zonesApi.updateLayout(zoneId, objects);
       setZoneCatalog((prev) => prev.map((z) => (
