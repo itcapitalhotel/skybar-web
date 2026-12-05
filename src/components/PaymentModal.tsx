@@ -338,6 +338,10 @@ export default function PaymentModal({
         });
         return prev.filter((m) => m !== id);
       }
+      if (prev.length >= 5) {
+        toast.error('Use at most 5 payment methods');
+        return prev;
+      }
       return [...prev, id];
     });
   };
@@ -453,15 +457,14 @@ export default function PaymentModal({
 
       const cashTendered = selectedMethods.includes('cash')
         ? (moneyInput(cashReceived) || cashPortion)
-        : null;
+        : undefined;
       const tenders = mixedTender
         ? tenderParts.map((t) => ({
             method: t.method,
             amount: t.amount,
-            cashTendered: t.method === 'cash' ? cashTendered : undefined,
-            roomNumber: t.method === 'room' ? roomNumber.trim() : undefined,
-            cardName: t.method === 'card' ? cardName : undefined,
-            cardNumber: t.method === 'card' ? cardNumber.trim() : undefined,
+            ...(t.method === 'cash' ? { cashTendered } : {}),
+            ...(t.method === 'room' ? { roomNumber: roomNumber.trim() } : {}),
+            ...(t.method === 'card' ? { cardName, cardNumber: cardNumber.trim() } : {}),
           }))
         : undefined;
 
@@ -469,17 +472,16 @@ export default function PaymentModal({
         tableId,
         guestCount: Math.max(1, guestCount),
         method,
-        cardName: selectedMethods.includes('card') ? cardName : null,
-        cardNumber: selectedMethods.includes('card') ? cardNumber.trim() : null,
+        ...(selectedMethods.includes('card') ? { cardName, cardNumber: cardNumber.trim() } : {}),
         subtotal: resolvedSubtotal,
         serviceCharge: resolvedService,
         vat: resolvedVat,
         total,
         foodSubtotal,
         drinkSubtotal,
-        cashTendered,
-        tenders,
-        roomNumber: selectedMethods.includes('room') ? roomNumber.trim() : null,
+        ...(selectedMethods.includes('cash') ? { cashTendered } : {}),
+        ...(mixedTender ? { tenders } : {}),
+        ...(selectedMethods.includes('room') ? { roomNumber: roomNumber.trim() } : {}),
         tip: tipAmount > 0 ? tipAmount : 0,
         discountTotal: billDiscount,
         discountFood: foodDiscount,
@@ -717,7 +719,7 @@ export default function PaymentModal({
                 Tap one, or tap several. Enter the amount on each method. Cash also has what the guest handed you.
               </p>
             </div>
-            <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5 md:gap-2 mb-3">
+            <div className="grid grid-cols-5 gap-1.5 md:gap-2 mb-3">
               {methods.map(m => {
                 const on = selectedMethods.includes(m.id);
                 return (
@@ -732,15 +734,16 @@ export default function PaymentModal({
                   }`}
                 >
                   {m.icon}
-                  <span className="hidden sm:inline">{m.label}</span>
-                  <span className="sm:hidden text-[9px]">{m.id === 'room' ? 'Room' : m.label}</span>
+                  <span className="text-[10px] sm:text-xs leading-tight text-center">
+                    {m.id === 'room' ? 'Room' : m.id === 'qr' ? 'QR' : m.label}
+                  </span>
                 </button>
                 );
               })}
             </div>
             {mixedTender ? (
               <p className={`text-[11px] mb-3 font-medium ${Math.abs(tenderRemaining) > 0.02 ? 'text-rose-400' : 'text-emerald-400'}`}>
-                {tenderParts.map((t) => `${t.method} $${t.amount.toFixed(2)}`).join(' + ')}
+                {tenderParts.map((t) => `${t.method === 'ent' ? 'ENT' : t.method === 'qr' ? 'QR' : t.method === 'room' ? 'Room' : t.method[0].toUpperCase() + t.method.slice(1)} $${t.amount.toFixed(2)}`).join(' + ')}
                 {Math.abs(tenderRemaining) > 0.02
                   ? ` · still need $${Math.abs(tenderRemaining).toFixed(2)}`
                   : ' · ready to post'}

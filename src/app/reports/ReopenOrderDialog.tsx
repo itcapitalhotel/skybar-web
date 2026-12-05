@@ -173,9 +173,19 @@ function applyPartyFields(
   return null;
 }
 
+function methodDisplay(method?: string | null): string {
+  const m = (method ?? '').trim().toLowerCase();
+  if (m === 'ent' || m === 'entertainment') return 'ENT';
+  if (m.includes('qr')) return 'QR';
+  if (m.includes('room')) return 'Room';
+  if (m.includes('cash')) return 'Cash';
+  if (m.includes('card')) return 'Card';
+  return method?.trim() || 'Payment';
+}
+
 function paymentLabel(payment: OrderDetailsPayment, index: number): string {
   const guest = payment.guestLabel?.trim();
-  const method = payment.method || 'Payment';
+  const method = methodDisplay(payment.method);
   const amount = Number(payment.amount ?? 0).toFixed(2);
   return guest ? `${guest} · ${method} · $${amount}` : `Payment ${index + 1} · ${method} · $${amount}`;
 }
@@ -362,7 +372,7 @@ export default function ReopenOrderDialog({
                   return (
                     <div key={form.paymentId || index} className="rounded-xl border border-border bg-muted/10 p-3 space-y-3">
                       <p className="text-xs font-semibold text-foreground">
-                        {payments[index] ? paymentLabel(payments[index], index) : `${form.method} · $${amount.toFixed(2)}`}
+                        {payments[index] ? paymentLabel(payments[index], index) : `${methodDisplay(form.method)} · $${amount.toFixed(2)}`}
                       </p>
                       <label className="block space-y-1">
                         <span className="text-xs text-muted-foreground">Method</span>

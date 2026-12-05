@@ -11,8 +11,8 @@ export function getApiBaseUrl(): string {
     // Same-origin proxy: http://172.20.15.99:4028/api/... → Next → API_PROXY_TARGET/api/...
     return `${window.location.origin}/api`;
   }
-  // SSR / server-side: talk to backend directly on the Mac
-  return process.env.NEXT_PUBLIC_API_BASE_URL ?? DEFAULT_API;
+  const target = process.env.API_PROXY_TARGET || 'http://127.0.0.1:8080';
+  return `${target.replace(/\/$/, '')}/api`;
 }
 
 /** WebSocket base (direct to Spring Boot — not proxied by Next.js). */
@@ -22,16 +22,17 @@ export function getWsBaseUrl(): string {
     const wsProtocol = protocol === 'https:' ? 'wss:' : 'ws:';
     return `${wsProtocol}//${hostname}:8080`;
   }
-  const api = process.env.NEXT_PUBLIC_API_BASE_URL ?? DEFAULT_API;
-  return api.replace(/^http/, 'ws').replace(/\/api$/, '');
+  const target = process.env.API_PROXY_TARGET || 'http://127.0.0.1:8080';
+  return target.replace(/^http/, 'ws').replace(/\/$/, '');
 }
 
 /** @deprecated use getApiBaseUrl() */
-export const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL ?? DEFAULT_API;
+export const API_BASE_URL = '/api';
 
 // Token storage key used by the login flow
 export const AUTH_TOKEN_KEY = 'skybar_auth_token';
 export const AUTH_USER_KEY = 'skybar_auth_user';
+export const AUTH_REFRESH_KEY = 'skybar_refresh_token';
 
 export interface StoredAuthUser {
   id: string;
@@ -41,65 +42,81 @@ export interface StoredAuthUser {
   avatar?: string;
 }
 
-/** Retrieve the stored JWT (client-side only). Expired tokens are cleared. */
-export function getAuthToken(): string | null {
-  if (typeof window === 'undefined') return null;
-  const token = localStorage.getItem(AUTH_TOKEN_KEY);
-  if (!token) return null;
-  // Lazy import avoided — inline exp check keeps this sync for AuthGuard
+function scrubBrowserTokens(): void {
   try {
-    const parts = token.split('.');
-    if (parts.length >= 2) {
-      const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
-      const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4);
-      const payload = JSON.parse(atob(padded)) as { exp?: number };
-      if (typeof payload.exp === 'number' && payload.exp * 1000 <= Date.now()) {
-        clearAuthToken();
-        return null;
-      }
-    }
-  } catch {
-    clearAuthToken();
-    return null;
-  }
-  return token;
+    localStorage.removeItem(AUTH_TOKEN_KEY);
+    localStorage.removeItem(AUTH_USER_KEY);
+    localStorage.removeItem(AUTH_REFRESH_KEY);
+    sessionStorage.removeItem(AUTH_REFRESH_KEY);
+    sessionStorage.removeItem(AUTH_TOKEN_KEY);
+  } catch { /* private mode */ }
 }
 
-/** Persist a JWT after login */
-export function setAuthToken(token: string): void {
-  if (typeof window === 'undefined') return;
-  localStorage.setItem(AUTH_TOKEN_KEY, token);
+/** Access tokens live in an HttpOnly cookie. Scripts cannot read them. */
+export function getAuthToken(): string | null {
+  if (typeof window !== 'undefined') scrubBrowserTokens();
+  return null;
 }
 
-/** Remove the JWT on logout */
+export function getRefreshToken(): string | null {
+  return null;
+}
+
+export function setRefreshToken(_token: string | null | undefined): void {
+  scrubBrowserTokens();
+}
+
+export function isAccessTokenExpiring(_token: string, _skewMs = 15_000): boolean {
+  return false;
+}
+
+/** @deprecated The session cookie is set by POST /api/session. */
+export function setAuthToken(_token: string): void {
+  scrubBrowserTokens();
+}
+
+/** Remove the display profile. DELETE /api/session clears the cookies. */
 export function clearAuthToken(): void {
   if (typeof window === 'undefined') return;
-  localStorage.removeItem(AUTH_TOKEN_KEY);
-  localStorage.removeItem(AUTH_USER_KEY);
+  scrubBrowserTokens();
+  try {
+    sessionStorage.removeItem(AUTH_USER_KEY);
+  } catch { /* private mode */ }
 }
 
 export function setAuthUser(user: StoredAuthUser): void {
   if (typeof window === 'undefined') return;
-  localStorage.setItem(AUTH_USER_KEY, JSON.stringify(user));
+  scrubBrowserTokens();
+  try {
+    sessionStorage.setItem(AUTH_USER_KEY, JSON.stringify({
+      id: user.id,
+      name: user.name,
+      role: user.role,
+      terminalId: user.terminalId,
+      avatar: user.avatar,
+    }));
+  } catch { /* private mode */ }
 }
 
 export function getAuthUser(): StoredAuthUser | null {
   if (typeof window === 'undefined') return null;
-  const raw = localStorage.getItem(AUTH_USER_KEY);
-  if (!raw) return null;
+  scrubBrowserTokens();
   try {
-    return JSON.parse(raw) as StoredAuthUser;
+    const raw = sessionStorage.getItem(AUTH_USER_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as StoredAuthUser;
+    if (!parsed || typeof parsed.id !== 'string' || typeof parsed.role !== 'string') return null;
+    return parsed;
   } catch {
-    localStorage.removeItem(AUTH_USER_KEY);
     return null;
   }
 }
 
-/** Persist token + user together so AuthGuard never sees a token without a role. */
+/** Display profile only. Changing this in DevTools does not change the server session. */
 export function persistLoginSession(
-  token: string,
   user: StoredAuthUser,
+  _token?: string,
+  _refreshToken?: string | null,
 ): void {
-  setAuthToken(token);
   setAuthUser(user);
 }

@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import AppLogo from '@/components/ui/AppLogo';
 import { ShieldCheck, Coffee, CreditCard, LayoutGrid, ClipboardList, Wallet, ConciergeBell, ChevronRight, User, Lock } from 'lucide-react';
 import PinPad from '@/components/PinPad';
-import { staffApi, authApi } from '@/lib/api/client';
+import { staffApi } from '@/lib/api/client';
 import { persistLoginSession } from '@/lib/api/config';
 import { registerStaffNames } from '@/lib/staffDisplay';
 import type { StaffUser, UserRole } from '@/lib/api/types';
@@ -20,12 +20,8 @@ const ROLE_CONFIG: Record<UserRole, { icon: React.ReactNode; color: string; bg: 
   Cashier: { icon: <CreditCard size={13} />, color: 'text-cyan-400', bg: 'bg-cyan-500/15', border: 'border-cyan-500/30' },
 };
 
-function saveSession(
-  loginResult: { token: string; user?: StaffUser },
-  fallback: StaffUser,
-) {
-  const user = loginResult.user ?? fallback;
-  persistLoginSession(loginResult.token, {
+function saveSession(user: StaffUser) {
+  persistLoginSession({
     id: user.id,
     name: user.name,
     role: user.role,
@@ -103,13 +99,24 @@ export default function LoginPage() {
         failPin(pinResult.message || 'Incorrect PIN. Ask a manager to reset it.');
         return;
       }
-      const loginResult = await authApi.login({
-        email: staff.email,
-        password: enteredPin,
+      const sessionRes = await fetch('/api/session', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          staffId: staff.id,
+          email: staff.email,
+          password: enteredPin,
+        }),
       });
-      saveSession(loginResult, staff);
+      const sessionBody = await sessionRes.json().catch(() => ({} as { message?: string; user?: StaffUser }));
+      if (!sessionRes.ok) {
+        throw new Error(typeof sessionBody.message === 'string' ? sessionBody.message : 'Sign in failed');
+      }
+      const signedIn = sessionBody.user ?? staff;
+      saveSession(signedIn);
       setSuccess(true);
-      const home = (loginResult.user?.role ?? staff.role) === 'Finance' ? '/reports' : '/';
+      const home = signedIn.role === 'Finance' ? '/reports' : '/';
       setTimeout(() => router.push(home), 800);
     } catch (err) {
       const message = err instanceof Error ? err.message : '';

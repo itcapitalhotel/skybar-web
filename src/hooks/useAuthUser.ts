@@ -1,26 +1,21 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { getAuthToken, getAuthUser, persistLoginSession, type StoredAuthUser } from '@/lib/api/config';
+import { getAuthUser, persistLoginSession, type StoredAuthUser } from '@/lib/api/config';
 import { authApi } from '@/lib/api/client';
 import { registerStaffNames } from '@/lib/staffDisplay';
 import type { UserRole } from '@/lib/api/types';
 import { isUserRole } from '@/lib/navRoles';
 
-let profileToken: string | null = null;
 let profileRequest: Promise<StoredAuthUser | null> | null = null;
 
-/** One /auth/me for the whole app. TopNav and the page used to each fire their own. */
+/** One /auth/me for the whole app. The role comes from the server, not from storage. */
 function loadProfile(): Promise<StoredAuthUser | null> {
-  const token = getAuthToken();
-  const stored = getAuthUser();
-  if (!token) return Promise.resolve(stored);
-  if (profileRequest && profileToken === token) return profileRequest;
-  profileToken = token;
+  if (profileRequest) return profileRequest;
   profileRequest = authApi
     .me()
     .then((profile) => {
-      persistLoginSession(token, {
+      persistLoginSession({
         id: profile.id,
         name: profile.name,
         role: profile.role,
@@ -32,7 +27,7 @@ function loadProfile(): Promise<StoredAuthUser | null> {
     })
     .catch(() => {
       profileRequest = null;
-      return stored;
+      return getAuthUser();
     });
   return profileRequest;
 }

@@ -14,7 +14,7 @@ import { buildMenuCategoryLookup, buildShopReportCsv, DEFAULT_REPORT_RATES, type
 import DateRangePicker, { todayRange } from '@/components/DateRangePicker';
 import { toast } from 'sonner';
 import { analyticsApi, configApi, menuApi, menuCategoryApi, ordersApi, tablesApi, zonesApi } from '@/lib/api/client';
-import { checkKey } from '@/app/reports/reportDocumentHelpers';
+import { checkKey, tenderDisplayName } from '@/app/reports/reportDocumentHelpers';
 import type { MenuCategoryLookup, ReportGridRow } from '@/app/reports/reportDocumentHelpers';
 import {
   ensureStaffNameCache,
@@ -277,7 +277,7 @@ export default function ReportsPage() {
         return {
           ...primary,
           amount,
-          method: rows.map((tx) => tx.method).filter(Boolean).join(' + ') || primary.method,
+          method: rows.map((tx) => tenderDisplayName(tx.method)).filter((name) => name && name !== '—').join(' + ') || tenderDisplayName(primary.method),
         };
       });
       setStaffRows(perf.map(staffRow));

@@ -28,6 +28,16 @@ function formatWhen(iso?: string): string | null {
   });
 }
 
+function tenderLabel(method?: string | null): string {
+  const m = (method ?? '').trim().toLowerCase();
+  if (m === 'ent' || m === 'entertainment') return 'ENT';
+  if (m.includes('qr')) return 'QR';
+  if (m.includes('room')) return 'Room';
+  if (m.includes('cash')) return 'Cash';
+  if (m.includes('card')) return 'Card';
+  return method?.trim() || 'Payment';
+}
+
 function MetaRow({ label, value }: { label: string; value: string }) {
   return (
     <p className="flex justify-between gap-2 text-gray-800">
@@ -185,6 +195,23 @@ export default function ReceiptPreview({
               <div className="flex justify-between gap-2 text-[11px]">
                 <span>ធីប / Tip</span>
                 <span className="tabular-nums">{formatMoney(data.tip ?? 0, currencySymbol)}</span>
+              </div>
+            ) : null}
+            {!billCheck ? (
+              <div className="space-y-1 text-[11px] pt-1">
+                {(data.tenders?.length
+                  ? data.tenders
+                  : [{ method: data.method, amount: data.total, cardName: data.cardName, roomNumber: data.roomNumber }]
+                ).map((tender, index) => (
+                  <div key={`${tender.method}-${index}`} className="flex justify-between gap-2">
+                    <span>
+                      {tenderLabel(tender.method)}
+                      {tender.method === 'card' && tender.cardName ? ` ${tender.cardName}` : ''}
+                      {tender.method === 'room' && tender.roomNumber ? ` ${tender.roomNumber}` : ''}
+                    </span>
+                    <span className="tabular-nums">{formatMoney(tender.amount, currencySymbol)}</span>
+                  </div>
+                ))}
               </div>
             ) : null}
             {billCheck ? (

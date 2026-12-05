@@ -2,7 +2,8 @@
 
 // ── Auth ──────────────────────────────────────────────────────────────────────
 export interface LoginRequest {
-  email: string;
+  email?: string;
+  staffId?: string;
   password: string;
 }
 
@@ -30,7 +31,7 @@ export type UserStatus = 'active' | 'inactive' | 'on_shift';
 export interface StaffUser {
   id: string;
   name: string;
-  email: string;
+  email?: string;
   role: UserRole;
   status: UserStatus;
   terminalId: string;

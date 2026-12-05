@@ -4,7 +4,6 @@ import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import AppLogo from '@/components/ui/AppLogo';
-import { authApi } from '@/lib/api/client';
 import { clearAuthToken } from '@/lib/api/config';
 import { useAuthRole, useAuthUser } from '@/hooks/useAuthUser';
 import { NAV_TABS } from '@/lib/navRoles';
@@ -64,7 +63,7 @@ export default function TopNav({ onLockTerminal }: TopNavProps) {
 
   const handleLogout = async () => {
     try {
-      await authApi.logout();
+      await fetch('/api/session', { method: 'DELETE', credentials: 'include' });
     } catch {
       /* proceed even if API logout fails */
     }

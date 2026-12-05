@@ -1,36 +1,138 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
+import { canAccessRoute, isUserRole } from '@/lib/navRoles';
+import { SESSION_COOKIE, readJwtExp, safeInternalPath } from '@/lib/sessionCookie';
 
 /**
- * Edge middleware — blocks sensitive routes in production and adds baseline headers.
- * Auth itself stays client-side (JWT in storage) because the POS uses Bearer tokens.
+ * Server gate for pages and the API proxy.
+ * The access token stays in an HttpOnly cookie. Page JavaScript never sees it.
+ * Spring still authorizes every API call; this layer blocks unsigned-in pages
+ * and checks the signed-in role with GET /api/auth/me before the page is sent.
  */
-export function middleware(request: NextRequest) {
-  const { pathname } = request.nextUrl;
-  const isProd = process.env.NODE_ENV === 'production';
 
-  // Dev-only TCP probe must never be reachable in production builds
-  if (isProd && pathname.startsWith('/api/dev')) {
-    return NextResponse.json({ message: 'Not found' }, { status: 404 });
-  }
+const PUBLIC_PAGES = new Set(['/login']);
 
-  // Internal API documentation page — hide from production deployments
-  if (isProd && (pathname === '/api-spec' || pathname.startsWith('/api-spec/'))) {
-    return NextResponse.redirect(new URL('/', request.url));
-  }
+function isPublicAsset(pathname: string): boolean {
+  return /\.(?:png|jpe?g|gif|webp|svg|ico|woff2?|txt|xml|map)$/i.test(pathname);
+}
 
-  const response = NextResponse.next();
+function isPublicApi(pathname: string, method: string): boolean {
+  if (pathname === '/api/session' || pathname === '/api/session/refresh') return true;
+  if (method === 'POST' && (
+    pathname === '/api/auth/login'
+    || pathname === '/api/auth/refresh'
+    || pathname === '/api/auth/manager-pin/verify'
+  )) return true;
+  if (method === 'GET' && (pathname === '/api/staff' || pathname === '/api/health')) return true;
+  return method === 'POST' && /^\/api\/staff\/[^/]+\/pin\/verify$/.test(pathname);
+}
+
+function apiOrigin(): string {
+  return (process.env.API_PROXY_TARGET || 'http://127.0.0.1:8080').replace(/\/$/, '');
+}
+
+function withSecurityHeaders(response: NextResponse): NextResponse {
   response.headers.set('X-Content-Type-Options', 'nosniff');
   response.headers.set('X-Frame-Options', 'SAMEORIGIN');
   response.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
+  response.headers.set('X-XSS-Protection', '0');
+  response.headers.set('Cache-Control', 'no-store');
   return response;
+}
+
+function clearSession(response: NextResponse): NextResponse {
+  response.cookies.set({
+    name: SESSION_COOKIE,
+    value: '',
+    path: '/',
+    maxAge: 0,
+    httpOnly: true,
+    sameSite: 'lax',
+  });
+  return response;
+}
+
+function loginRedirect(request: NextRequest): NextResponse {
+  const url = request.nextUrl.clone();
+  url.pathname = '/login';
+  url.search = '';
+  return clearSession(withSecurityHeaders(NextResponse.redirect(url)));
+}
+
+async function roleFromApi(token: string): Promise<string | null | 'down'> {
+  try {
+    const res = await fetch(`${apiOrigin()}/api/auth/me`, {
+      headers: { Accept: 'application/json', Authorization: `Bearer ${token}` },
+      cache: 'no-store',
+      signal: AbortSignal.timeout(2500),
+    });
+    if (res.status === 401 || res.status === 403) return null;
+    if (!res.ok) return 'down';
+    const body = await res.json() as { role?: unknown };
+    return typeof body.role === 'string' ? body.role : null;
+  } catch {
+    return 'down';
+  }
+}
+
+export async function middleware(request: NextRequest) {
+  const { pathname } = request.nextUrl;
+  const method = request.method.toUpperCase();
+  const isProd = process.env.NODE_ENV === 'production';
+
+  if (pathname.includes('..') || pathname.includes('\\') || pathname.includes('\0')) {
+    return NextResponse.json({ message: 'Not found' }, { status: 404 });
+  }
+
+  if (isProd && pathname.startsWith('/api/dev')) {
+    return NextResponse.json({ message: 'Not found' }, { status: 404 });
+  }
+  if (isProd && (pathname === '/api-spec' || pathname.startsWith('/api-spec/'))) {
+    const url = request.nextUrl.clone();
+    url.pathname = '/';
+    url.search = '';
+    return NextResponse.redirect(url);
+  }
+
+  if (pathname.startsWith('/api/')) {
+    if (method === 'POST' && (pathname === '/api/auth/login' || pathname === '/api/auth/refresh')) {
+      return NextResponse.json({ message: 'Sign in from the login screen' }, { status: 404 });
+    }
+    if (isPublicApi(pathname, method)) {
+      return withSecurityHeaders(NextResponse.next());
+    }
+    const token = request.cookies.get(SESSION_COOKIE)?.value;
+    const headers = new Headers(request.headers);
+    if (token && !headers.has('authorization')) {
+      headers.set('authorization', `Bearer ${token}`);
+    }
+    return withSecurityHeaders(NextResponse.next({ request: { headers } }));
+  }
+
+  if (isPublicAsset(pathname) || PUBLIC_PAGES.has(pathname)) {
+    return withSecurityHeaders(NextResponse.next());
+  }
+
+  const token = request.cookies.get(SESSION_COOKIE)?.value;
+  if (!token) return loginRedirect(request);
+
+  const exp = readJwtExp(token);
+  if (exp != null && exp * 1000 <= Date.now()) return loginRedirect(request);
+
+  const role = await roleFromApi(token);
+  if (role === null) return loginRedirect(request);
+  if (role !== 'down' && isUserRole(role) && !canAccessRoute(pathname, role)) {
+    const url = request.nextUrl.clone();
+    url.pathname = safeInternalPath(role === 'Finance' ? '/reports' : '/');
+    url.search = '';
+    return withSecurityHeaders(NextResponse.redirect(url));
+  }
+
+  return withSecurityHeaders(NextResponse.next());
 }
 
 export const config = {
   matcher: [
-    '/api/dev/:path*',
-    '/api-spec',
-    '/api-spec/:path*',
     '/((?!_next/static|_next/image|favicon.ico).*)',
   ],
 };

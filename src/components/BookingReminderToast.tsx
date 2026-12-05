@@ -2,7 +2,7 @@
 
 import React, { createContext, useContext, useState, useCallback, useEffect, useRef } from 'react';
 import { CalendarClock, X, Users, MapPin } from 'lucide-react';
-import { getAuthToken, getWsBaseUrl } from '@/lib/api/config';
+import { getWsBaseUrl } from '@/lib/api/config';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -193,12 +193,10 @@ function useBookingReminderSocket(
 
     ws.onopen = () => {
       // STOMP CONNECT frame
-      const token = getAuthToken();
       const connectFrame = [
         'CONNECT',
         'accept-version:1.2',
         'heart-beat:0,0',
-        token ? `Authorization:Bearer ${token}` : '',
         '',
         '\0',
       ]

@@ -52,13 +52,26 @@ function staffLabel(raw: Record<string, unknown> & {
   return name;
 }
 
+function payName(method?: string | null): string {
+  const m = (method ?? '').trim().toLowerCase();
+  if (m === 'ent' || m === 'entertainment') return 'ENT';
+  if (m.includes('qr')) return 'QR';
+  if (m.includes('room')) return 'Room';
+  if (m.includes('cash')) return 'Cash';
+  if (m.includes('card')) return 'Card';
+  return method?.trim() || '—';
+}
+
 function paymentMethodLabel(txn: AnalyticsTransactionDetail): string {
   const m = (txn.method || '').toLowerCase();
   if ((m.includes('room') || m === 'room') && txn.roomNumber) {
     return `Room ${txn.roomNumber}`;
   }
+  if (m === 'ent' || m === 'entertainment') return 'ENT';
+  if (m.includes('qr')) return 'QR';
+  if (m.includes('cash')) return 'Cash';
   if (m.includes('card')) {
-    const parts = [txn.method || 'Card'];
+    const parts = ['Card'];
     if (txn.cardName?.trim()) parts.push(txn.cardName.trim());
     if (txn.cardNumber?.trim()) parts.push(`Txn ${txn.cardNumber.trim()}`);
     return parts.join(' · ');
@@ -307,7 +320,7 @@ export default function OrderDetailModal({
                   icon={<CreditCard size={12} />}
                   label="Payment"
                   value={payments.length > 1
-                    ? payments.map((p) => `${p.method}${cardDetailSuffix(p.cardName, p.cardNumber)} $${Number(p.amount).toFixed(2)}`).join(' · ')
+                    ? payments.map((p) => `${payName(p.method)}${p.method?.toLowerCase().includes('card') ? cardDetailSuffix(p.cardName, p.cardNumber) : ''} $${Number(p.amount).toFixed(2)}`).join(' · ')
                     : `${paymentMethodLabel(txn)} · $${displayTotal.toFixed(2)}`}
                 />
                 <InfoChip icon={<Clock size={12} />} label="Closed at" value={fmtWhen(txn.closedAt ?? txn.time)} />
@@ -421,7 +434,7 @@ export default function OrderDetailModal({
                         <div className="flex flex-wrap justify-between gap-x-3 gap-y-1">
                           <span className="font-semibold text-foreground break-words">
                             {p.guestLabel ? `${p.guestLabel} · ` : `Payment ${index + 1} · `}
-                            {p.method}{cardDetailSuffix(p.cardName, p.cardNumber)}
+                            {payName(p.method)}{p.method?.toLowerCase().includes('card') ? cardDetailSuffix(p.cardName, p.cardNumber) : ''}
                           </span>
                           <span className="font-bold tabular-nums">${Number(p.amount).toFixed(2)}</span>
                         </div>

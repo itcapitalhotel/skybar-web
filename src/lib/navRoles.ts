@@ -1,5 +1,5 @@
 import type { UserRole } from '@/lib/api/types';
-import { AUTH_USER_KEY, clearAuthToken, getAuthToken } from '@/lib/api/config';
+import { getAuthUser } from '@/lib/api/config';
 
 export const PUBLIC_PATHS = new Set(['/login']);
 
@@ -72,37 +72,17 @@ export function canAccessRoute(pathname: string, role: UserRole): boolean {
   return true;
 }
 
-/** Returns a path to redirect to, or null if the current path is fine. Client-only. */
+/**
+ * Display-only redirect. The middleware decides access from the server session.
+ * A role edited in DevTools cannot open a page the server rejected.
+ */
 export function getAuthRedirect(pathname: string): string | null {
   if (typeof window === 'undefined') return null;
+  const role = getAuthUser()?.role;
+  if (!isUserRole(role)) return null;
 
   const isPublic = PUBLIC_PATHS.has(pathname);
-  const token = getAuthToken();
-
-  if (!token) {
-    return isPublic ? null : '/login';
-  }
-
-  let role: string | undefined;
-  try {
-    const raw = localStorage.getItem(AUTH_USER_KEY);
-    role = raw ? (JSON.parse(raw) as { role?: string }).role : undefined;
-  } catch {
-    role = undefined;
-  }
-
-  if (!isUserRole(role)) {
-    clearAuthToken();
-    return '/login';
-  }
-
-  if (isPublic) {
-    return role === 'Finance' ? '/reports' : '/';
-  }
-
-  if (!canAccessRoute(pathname, role)) {
-    return role === 'Finance' ? '/reports' : '/';
-  }
-
+  if (isPublic) return role === 'Finance' ? '/reports' : '/';
+  if (!canAccessRoute(pathname, role)) return role === 'Finance' ? '/reports' : '/';
   return null;
 }

@@ -1,4 +1,4 @@
-import { clearAuthToken, getApiBaseUrl, getAuthToken } from './config';
+import { clearAuthToken, getApiBaseUrl } from './config';
 import { compareMenuItemId, khmerNameOf, mapMenuItems, normalizeZone, normalizeZoneList } from './mappers';
 import { normalizeCategoryType } from '@/lib/menuCategory';
 import { normalizeOrderDetailResponse } from './paymentDetailMapper';
@@ -42,6 +42,7 @@ interface RequestOptions {
   method?: HttpMethod;
   body?: unknown;
   params?: Record<string, string | number | boolean | undefined>;
+  retry?: boolean;
 }
 
 function buildUrl(path: string, params?: Record<string, string | number | boolean | undefined>): string {
@@ -97,9 +98,41 @@ function isPublicApi(method: string, path: string): boolean {
   return method === 'POST' && /^\/staff\/[^/]+\/pin\/verify$/.test(path);
 }
 
+let refreshInFlight: Promise<boolean> | null = null;
+
+function safeApiMessage(status: number, parsed: string, fallback: string): string {
+  const text = parsed.trim();
+  if (!text || text.length > 240 || /\b(exception|stack trace|jdbc|sql|java\.|at com\.)\b/i.test(text)) {
+    if (status === 401) return 'Authentication required';
+    if (status === 403) return 'Access denied';
+    return fallback;
+  }
+  return text;
+}
+
+async function refreshAccessToken(): Promise<boolean> {
+  if (!refreshInFlight) {
+    refreshInFlight = (async () => {
+      try {
+        const res = await fetch(`${typeof window !== 'undefined' ? window.location.origin : ''}/api/session/refresh`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: { Accept: 'application/json' },
+        });
+        return res.ok;
+      } catch {
+        return false;
+      }
+    })().finally(() => {
+      refreshInFlight = null;
+    });
+  }
+  return refreshInFlight;
+}
+
 async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const { method = 'GET', body, params } = options;
-  const token = getAuthToken();
+  const { method = 'GET', body, params, retry } = options;
+  const publicCall = isPublicApi(method, path);
   const url = buildUrl(path, params);
   const cacheKey = `${method} ${url}`;
   const ttl = method === 'GET' ? cacheTtl(path) : 0;
@@ -118,38 +151,34 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
 
   const headers: Record<string, string> = { Accept: 'application/json' };
   if (body !== undefined) headers['Content-Type'] = 'application/json';
-  if (token) headers['Authorization'] = `Bearer ${token}`;
-
-  if (!token && !isPublicApi(method, path) && typeof window !== 'undefined') {
-    if (!window.location.pathname.startsWith('/login')) {
-      window.location.replace('/login');
-    }
-    throw new Error('Authentication required');
-  }
 
   const pending = fetch(url, {
     method,
     headers,
+    credentials: 'include',
     body: body !== undefined ? JSON.stringify(body) : undefined,
   }).then(async (res) => {
+      if (res.status === 401 && !publicCall && !retry) {
+        const next = await refreshAccessToken();
+        if (next) {
+          return request<T>(path, { ...options, retry: true });
+        }
+      }
       if (!res.ok) {
-        let errorMessage = `API error ${res.status}: ${res.statusText} (${method} ${path})`;
         let parsedMessage = '';
         try {
           const errBody = await res.json() as { message?: string; error?: string };
           const fromBody = errBody?.message ?? errBody?.error;
-          if (typeof fromBody === 'string' && fromBody.trim()) {
-            parsedMessage = fromBody.trim();
-            errorMessage = parsedMessage;
-          }
-        } catch { /* keep the status line */ }
+          if (typeof fromBody === 'string' && fromBody.trim()) parsedMessage = fromBody.trim();
+        } catch { /* keep a generic message */ }
+        const errorMessage = safeApiMessage(res.status, parsedMessage, 'Request failed');
 
-        const lostSession = Boolean(token)
-          && !isPublicApi(method, path)
+        const lostSession = !publicCall
           && (res.status === 401 || parsedMessage === 'Authentication required');
         if (lostSession && typeof window !== 'undefined') {
           responseCache.clear();
           clearAuthToken();
+          void fetch('/api/session', { method: 'DELETE', credentials: 'include' }).catch(() => undefined);
           if (!window.location.pathname.startsWith('/login')) {
             window.location.replace('/login');
           }
@@ -186,8 +215,8 @@ const del = <T>(path: string) => request<T>(path, { method: 'DELETE' });
 // ─── Auth ─────────────────────────────────────────────────────────────────────
 export const authApi = {
   login: (data: LoginRequest) => post<LoginResponse>('/auth/login', data),
-  logout: () => post<{ message: string }>('/auth/logout'),
-  refresh: (refreshToken: string) => post<{ token: string; refreshToken: string }>('/auth/refresh', { refreshToken }),
+  logout: () => post<{ message: string }>('/auth/logout', {}),
+  refresh: () => post<{ ok: boolean }>('/session/refresh'),
   me: () => get<StaffUser>('/auth/me'),
   verifyManagerPin: (data: ManagerPinVerifyRequest) =>
     post<ManagerPinVerifyResponse>('/auth/manager-pin/verify', data),

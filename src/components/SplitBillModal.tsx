@@ -629,10 +629,14 @@ export default function SplitBillModal({
       const method = methods[0];
       return {
         method,
-        cashTendered: method === 'cash' ? (cashReceived ?? null) : null,
-        roomNumber: method === 'room' ? (guestRooms[index] ?? '').trim() || null : null,
-        cardName: method === 'card' ? (guestCardNames[index] ?? 'Visa') : null,
-        cardNumber: method === 'card' ? (guestCardNumbers[index] ?? '').trim() || null : null,
+        ...(method === 'cash' ? { cashTendered: cashReceived ?? null } : {}),
+        ...(method === 'room' ? { roomNumber: (guestRooms[index] ?? '').trim() || null } : {}),
+        ...(method === 'card'
+          ? {
+              cardName: guestCardNames[index] ?? 'Visa',
+              cardNumber: (guestCardNumbers[index] ?? '').trim() || null,
+            }
+          : {}),
       };
     }
     const tenders: PaymentTender[] = parts.map(p => ({
@@ -1089,7 +1093,7 @@ export default function SplitBillModal({
     const cashChange = Math.round((cashReceived - cashPortion) * 100) / 100;
     return (
       <div className="space-y-2">
-        <div className="flex flex-wrap gap-1.5">
+        <div className="grid grid-cols-5 gap-1.5">
           {PAYMENT_METHODS.map((m) => {
             const on = methods.includes(m.id);
             return (
@@ -1120,7 +1124,7 @@ export default function SplitBillModal({
             : (part && (part.amount ?? 0) > 0 ? part.amount!.toFixed(2) : '');
           return (
             <div key={id} className="flex items-center gap-2">
-              <span className="text-[10px] text-muted-foreground w-12 capitalize">{id}</span>
+              <span className="text-[10px] text-muted-foreground w-12">{id === 'ent' ? 'ENT' : id === 'qr' ? 'QR' : id[0].toUpperCase() + id.slice(1)}</span>
               <input
                 type="number"
                 inputMode="decimal"

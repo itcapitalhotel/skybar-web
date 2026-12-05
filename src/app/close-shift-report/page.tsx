@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import TopNav from '@/components/TopNav';
 import LockModal from '@/components/LockModal';
-import { DollarSign, CreditCard, QrCode, BedDouble, Receipt, Users, TrendingUp, AlertCircle, Printer, CheckCircle2, Clock, Hash, Percent, ShieldCheck, BarChart3,  } from 'lucide-react';
+import { DollarSign, CreditCard, QrCode, BedDouble, Receipt, Users, TrendingUp, AlertCircle, Printer, CheckCircle2, Clock, Hash, Percent, ShieldCheck, BarChart3, Ticket } from 'lucide-react';
 import {
   EMPTY_SHIFT,
   fetchCurrentShift, fetchRecentTransactions, fetchHourlyRevenue,
@@ -16,6 +16,7 @@ const METHOD_COLORS: Record<string, string> = {
   Card: 'text-primary bg-primary/15 border-primary/25',
   QR: 'text-amber-400 bg-amber-500/15 border-amber-500/25',
   Room: 'text-purple-400 bg-purple-500/15 border-purple-500/25',
+  ENT: 'text-rose-300 bg-rose-500/15 border-rose-500/30',
 };
 
 const METHOD_ICONS: Record<string, React.ReactNode> = {
@@ -23,6 +24,7 @@ const METHOD_ICONS: Record<string, React.ReactNode> = {
   Card: <CreditCard size={13} />,
   QR: <QrCode size={13} />,
   Room: <BedDouble size={13} />,
+  ENT: <Ticket size={13} />,
 };
 
 export default function CloseShiftReportPage() {
@@ -211,7 +213,8 @@ export default function CloseShiftReportPage() {
                       className={`h-full rounded-full transition-all duration-500 ${
                         p.method === 'Cash' ? 'bg-emerald-500' :
                         p.method === 'Card' ? 'bg-primary' :
-                        p.method === 'QR' ? 'bg-amber-500' : 'bg-purple-500'
+                        p.method === 'QR' ? 'bg-amber-500' :
+                        p.method === 'ENT' ? 'bg-rose-400' : 'bg-purple-500'
                       }`}
                       style={{ width: `${p.pct}%` }}
                     />

@@ -27,7 +27,7 @@ export function paymentMethodDisplay(method: string): string {
   if (m.includes('cash')) return 'cash';
   if (m.includes('card')) return 'card';
   if (m.includes('qr')) return 'qr';
-  if (m === 'ent' || m === 'entertainment') return 'ent';
+  if (m === 'ent' || m === 'entertainment') return 'ENT';
   return method || '—';
 }
 
