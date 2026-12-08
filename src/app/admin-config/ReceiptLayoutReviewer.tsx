@@ -26,7 +26,7 @@ const TICKETS: { id: TicketKind; label: string; hint: string }[] = [
   { id: 'invoice', label: 'Paid receipt', hint: 'Commercial invoice after payment' },
   { id: 'kitchen', label: 'Kitchen', hint: 'New items sent to the kitchen or bar' },
   { id: 'cancel', label: 'Item cancel', hint: 'Void ticket for the kitchen' },
-  { id: 'change-table', label: 'Change table', hint: 'Whole check moved to another table' },
+  { id: 'change-table', label: 'Change table', hint: 'From table to table only — no items' },
   { id: 'change-food', label: 'Change food', hint: 'Selected items moved to another table' },
 ];
 
@@ -40,14 +40,16 @@ function KitchenSlip({
   lines,
   tableLine,
   swap,
+  tableOnly,
 }: {
   paperWidth: ReceiptPaperWidth;
   banner?: string;
   bannerKhmer?: string;
-  station: string;
-  lines: { qty: number; name: string; khmer?: string; size?: string; note?: string; reason?: string }[];
+  station?: string;
+  lines?: { qty: number; name: string; khmer?: string; size?: string; note?: string; reason?: string }[];
   tableLine?: string;
   swap?: { from: string; to: string };
+  tableOnly?: boolean;
 }) {
   const widthPx = RECEIPT_PAPER_WIDTH_PX[paperWidth];
   return (
@@ -70,8 +72,15 @@ function KitchenSlip({
               {bannerKhmer ? <p className="text-[12px]">{bannerKhmer}</p> : null}
             </div>
           ) : null}
-          <p className="text-center font-bold text-sm">{station}</p>
-          {swap ? (
+          {station ? <p className="text-center font-bold text-sm">{station}</p> : null}
+          {swap && tableOnly ? (
+            <div className="text-center space-y-1">
+              <p className="font-black text-2xl tracking-wide bg-black text-white py-2">{swap.from}</p>
+              <p className="font-black text-xl leading-none">{'->'}</p>
+              <p className="font-black text-2xl tracking-wide bg-black text-white py-2">{swap.to}</p>
+              <p className="font-bold text-sm">ពី {swap.from}   ទៅ {swap.to}</p>
+            </div>
+          ) : swap ? (
             <div className="text-center font-bold leading-snug">
               <p>{swap.from}  {'->'}  {swap.to}</p>
               <p className="font-normal text-[12px]">ពី {swap.from}   ទៅ {swap.to}</p>
@@ -79,24 +88,32 @@ function KitchenSlip({
           ) : (
             <p>{tableLine}</p>
           )}
-          <div className="flex justify-between font-bold">
-            <span>CHK ID</span>
-            <span>12</span>
-          </div>
-          <p>{NOW}</p>
-          <div className="border-t border-dashed border-gray-400" />
-          {lines.map((line, index) => (
-            <div key={`${line.name}-${index}`} className={`space-y-0.5 ${index > 0 ? 'border-t border-dashed border-gray-300 pt-2' : ''}`}>
-              <div className="flex justify-between gap-2 font-semibold">
-                <span className="break-words">{line.name}</span>
-                <span>x{line.qty}</span>
+          {tableOnly ? null : (
+            <>
+              <div className="flex justify-between font-bold">
+                <span>CHK ID</span>
+                <span>12</span>
               </div>
-              {line.khmer ? <p className="text-[11px]">{line.khmer}</p> : null}
-              {line.size ? <p className="text-[11px]">  Size: {line.size}</p> : null}
-              {line.note ? <p className="text-[11px]">  Note: {line.note}</p> : null}
-              {line.reason ? <p className="text-[11px]">  Reason: {line.reason}</p> : null}
-            </div>
-          ))}
+              <p>{NOW}</p>
+            </>
+          )}
+          {lines && lines.length > 0 ? (
+            <>
+              <div className="border-t border-dashed border-gray-400" />
+              {lines.map((line, index) => (
+                <div key={`${line.name}-${index}`} className={`space-y-0.5 ${index > 0 ? 'border-t border-dashed border-gray-300 pt-2' : ''}`}>
+                  <div className="flex justify-between gap-2 font-semibold">
+                    <span className="break-words">{line.name}</span>
+                    <span>x{line.qty}</span>
+                  </div>
+                  {line.khmer ? <p className="text-[11px]">{line.khmer}</p> : null}
+                  {line.size ? <p className="text-[11px]">  Size: {line.size}</p> : null}
+                  {line.note ? <p className="text-[11px]">  Note: {line.note}</p> : null}
+                  {line.reason ? <p className="text-[11px]">  Reason: {line.reason}</p> : null}
+                </div>
+              ))}
+            </>
+          ) : null}
         </div>
       </article>
     </div>
@@ -259,13 +276,8 @@ export function ReceiptLayoutReviewer({
             paperWidth={paperWidth}
             banner="CHANGE TABLE"
             bannerKhmer="ប្តូរតុ"
-            station="KITCHEN"
             swap={{ from: 'T3', to: 'T7' }}
-            lines={[
-              { qty: 2, name: 'Signature Sunset', size: 'Single' },
-              { qty: 1, name: 'Truffle Fries', note: 'No salt' },
-              { qty: 1, name: 'Don Julio 1942', size: 'Double' },
-            ]}
+            tableOnly
           />
         ) : null}
         {ticket === 'change-food' ? (
