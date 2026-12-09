@@ -150,7 +150,7 @@ export default function ZoneManagementPage() {
       {/* Toast */}
       {toast && (
         <div className="fixed top-4 right-4 md:top-6 md:right-6 z-50 flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium shadow-2xl"
-          style={{ background: 'rgba(16,185,129,0.15)', border: '1px solid rgba(16,185,129,0.3)', color: '#10b981' }}>
+          style={{ background: 'rgba(16,185,129,0.15)', border: '1px solid rgba(16,185,129,0.3)', color: 'var(--status-available)' }}>
           <CheckCircle2 size={16} />
           {toast}
         </div>
@@ -160,7 +160,7 @@ export default function ZoneManagementPage() {
         <div className="flex items-center justify-between flex-wrap gap-3">
           <div className="flex items-center gap-3">
             <div className="w-9 md:w-10 h-9 md:h-10 rounded-xl flex items-center justify-center" style={{ background: 'rgba(6,182,212,0.15)', border: '1px solid rgba(6,182,212,0.3)' }}>
-              <Layers size={18} style={{ color: '#06b6d4' }} />
+              <Layers size={18} style={{ color: 'var(--tone-cyan)' }} />
             </div>
             <div>
               <h1 className="text-base md:text-lg font-semibold text-foreground">Zones</h1>
@@ -177,7 +177,7 @@ export default function ZoneManagementPage() {
             <button
               onClick={openCreate}
               className="flex items-center gap-1.5 md:gap-2 px-3 md:px-4 py-2 rounded-xl text-xs md:text-sm font-semibold transition-all"
-              style={{ background: 'rgba(6,182,212,0.15)', border: '1px solid rgba(6,182,212,0.35)', color: '#06b6d4' }}
+              style={{ background: 'rgba(6,182,212,0.15)', border: '1px solid rgba(6,182,212,0.35)', color: 'var(--tone-cyan)' }}
             >
               <Plus size={13} />
               New Zone
@@ -188,13 +188,13 @@ export default function ZoneManagementPage() {
         {/* Stats */}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-2 md:gap-3">
           {[
-            { label: 'Total Zones',    value: zones.length,  color: '#06b6d4', icon: '🗺️' },
-            { label: 'Active Zones',   value: activeZones,   color: '#10b981', icon: '✅' },
-            { label: 'Total Tables',   value: totalTables,   color: '#a855f7', icon: '🪑' },
-            { label: 'Total Capacity', value: totalCapacity, color: '#f59e0b', icon: '👥' },
+            { label: 'Total Zones',    value: zones.length,  color: 'var(--tone-cyan)', icon: '🗺️' },
+            { label: 'Active Zones',   value: activeZones,   color: 'var(--status-available)', icon: '✅' },
+            { label: 'Total Tables',   value: totalTables,   color: 'var(--tone-violet)', icon: '🪑' },
+            { label: 'Total Capacity', value: totalCapacity, color: 'var(--tone-amber)', icon: '👥' },
           ].map(s => (
-            <div key={s.label} className="rounded-2xl p-3 md:p-4 flex items-center gap-2 md:gap-3" style={{ background: 'rgba(30,41,59,0.6)', border: '1px solid rgba(100,116,139,0.15)' }}>
-              <div className="w-8 md:w-10 h-8 md:h-10 rounded-xl flex items-center justify-center text-base md:text-lg flex-shrink-0" style={{ background: `${s.color}18`, border: `1px solid ${s.color}30` }}>
+            <div key={s.label} className="glass-card rounded-2xl p-3 md:p-4 flex items-center gap-2 md:gap-3">
+              <div className="w-8 md:w-10 h-8 md:h-10 rounded-xl flex items-center justify-center text-base md:text-lg flex-shrink-0" style={{ background: `color-mix(in srgb, ${s.color} 14%, transparent)`, border: `1px solid color-mix(in srgb, ${s.color} 32%, transparent)` }}>
                 {s.icon}
               </div>
               <div>
@@ -212,7 +212,7 @@ export default function ZoneManagementPage() {
               key={zone.id}
               className="rounded-2xl p-4 md:p-5 transition-all group"
               style={{
-                background: 'rgba(15,23,42,0.8)',
+                background: 'var(--card)',
                 border: `1px solid ${zone.isActive ? zone.color + '30' : 'rgba(100,116,139,0.12)'}`,
                 opacity: zone.isActive ? 1 : 0.6,
               }}
@@ -232,7 +232,7 @@ export default function ZoneManagementPage() {
                   <button
                     onClick={() => openEdit(zone)}
                     className="w-6 md:w-7 h-6 md:h-7 rounded-lg flex items-center justify-center transition-all"
-                    style={{ background: 'rgba(6,182,212,0.1)', border: '1px solid rgba(6,182,212,0.2)', color: '#06b6d4' }}
+                    style={{ background: 'rgba(6,182,212,0.1)', border: '1px solid rgba(6,182,212,0.2)', color: 'var(--tone-cyan)' }}
                   >
                     <Edit2 size={11} />
                   </button>
@@ -256,7 +256,7 @@ export default function ZoneManagementPage() {
                   { label: 'Capacity', value: zone.capacity },
                   { label: 'Canvas', value: `${zone.canvasWidth}×${zone.canvasHeight}` },
                 ].map(s => (
-                  <div key={s.label} className="rounded-xl px-3 py-2 text-center" style={{ background: 'rgba(30,41,59,0.5)', border: '1px solid rgba(100,116,139,0.1)' }}>
+                  <div key={s.label} className="rounded-xl px-3 py-2 text-center" style={{ background: 'var(--muted)', border: '1px solid var(--border)' }}>
                     <p className="text-sm font-bold text-foreground">{s.value}</p>
                     <p className="text-[10px] text-muted-foreground">{s.label}</p>
                   </div>
@@ -294,7 +294,7 @@ export default function ZoneManagementPage() {
                   onClick={() => toggleActive(zone.id)}
                   className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all"
                   style={zone.isActive
-                    ? { background: 'rgba(16,185,129,0.12)', border: '1px solid rgba(16,185,129,0.3)', color: '#10b981' }
+                    ? { background: 'rgba(16,185,129,0.12)', border: '1px solid rgba(16,185,129,0.3)', color: 'var(--status-available)' }
                     : { background: 'rgba(100,116,139,0.1)', border: '1px solid rgba(100,116,139,0.2)', color: '#64748b' }
                   }
                 >
@@ -309,10 +309,10 @@ export default function ZoneManagementPage() {
           <button
             onClick={openCreate}
             className="rounded-2xl p-5 flex flex-col items-center justify-center gap-3 transition-all hover:border-cyan-500/30 hover:bg-cyan-500/5 group"
-            style={{ background: 'rgba(15,23,42,0.4)', border: '1px dashed rgba(100,116,139,0.25)', minHeight: 200 }}
+            style={{ background: 'var(--muted)', border: '1px dashed rgba(100,116,139,0.25)', minHeight: 200 }}
           >
             <div className="w-12 h-12 rounded-2xl flex items-center justify-center transition-all group-hover:scale-110" style={{ background: 'rgba(6,182,212,0.1)', border: '1px solid rgba(6,182,212,0.2)' }}>
-              <Plus size={20} style={{ color: '#06b6d4' }} />
+              <Plus size={20} style={{ color: 'var(--tone-cyan)' }} />
             </div>
             <div className="text-center">
               <p className="text-sm font-semibold text-muted-foreground group-hover:text-foreground transition-colors">Create New Zone</p>
@@ -363,7 +363,7 @@ export default function ZoneManagementPage() {
                   onChange={e => setForm(f => ({ ...f, label: e.target.value }))}
                   placeholder="e.g. Rooftop Lounge"
                   className="w-full px-4 py-3 rounded-xl text-sm text-foreground placeholder:text-muted-foreground outline-none"
-                  style={{ background: 'rgba(30,41,59,0.6)', border: '1px solid rgba(100,116,139,0.2)' }}
+                  style={{ background: 'var(--input)', border: '1px solid var(--border)' }}
                 />
               </div>
 
@@ -376,7 +376,7 @@ export default function ZoneManagementPage() {
                   onChange={e => setForm(f => ({ ...f, description: e.target.value }))}
                   placeholder="Brief zone description"
                   className="w-full px-4 py-3 rounded-xl text-sm text-foreground placeholder:text-muted-foreground outline-none"
-                  style={{ background: 'rgba(30,41,59,0.6)', border: '1px solid rgba(100,116,139,0.2)' }}
+                  style={{ background: 'var(--input)', border: '1px solid var(--border)' }}
                 />
               </div>
 
@@ -422,7 +422,7 @@ export default function ZoneManagementPage() {
                       max={2400}
                       step={100}
                       className="w-full px-3 py-2.5 rounded-xl text-sm text-foreground outline-none font-mono"
-                      style={{ background: 'rgba(30,41,59,0.6)', border: '1px solid rgba(100,116,139,0.2)' }}
+                      style={{ background: 'var(--input)', border: '1px solid var(--border)' }}
                     />
                   </div>
                   <div>
@@ -435,7 +435,7 @@ export default function ZoneManagementPage() {
                       max={1600}
                       step={100}
                       className="w-full px-3 py-2.5 rounded-xl text-sm text-foreground outline-none font-mono"
-                      style={{ background: 'rgba(30,41,59,0.6)', border: '1px solid rgba(100,116,139,0.2)' }}
+                      style={{ background: 'var(--input)', border: '1px solid var(--border)' }}
                     />
                   </div>
                 </div>
@@ -448,7 +448,7 @@ export default function ZoneManagementPage() {
               <button
                 onClick={() => setDrawerOpen(false)}
                 className="flex-1 py-3 rounded-xl text-sm font-semibold text-muted-foreground hover:text-foreground transition-all"
-                style={{ background: 'rgba(30,41,59,0.5)', border: '1px solid rgba(100,116,139,0.2)' }}
+                style={{ background: 'var(--muted)', border: '1px solid var(--border)' }}
               >
                 Cancel
               </button>
@@ -456,7 +456,7 @@ export default function ZoneManagementPage() {
                 onClick={handleSave}
                 disabled={!form.label.trim()}
                 className="flex-1 py-3 rounded-xl text-sm font-bold transition-all disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center gap-2"
-                style={{ background: 'rgba(6,182,212,0.15)', border: '1px solid rgba(6,182,212,0.4)', color: '#06b6d4' }}
+                style={{ background: 'rgba(6,182,212,0.15)', border: '1px solid rgba(6,182,212,0.4)', color: 'var(--tone-cyan)' }}
               >
                 <Save size={14} />
                 {editingZone ? 'Save Changes' : 'Create Zone'}
@@ -477,7 +477,7 @@ export default function ZoneManagementPage() {
             <h3 className="text-base font-bold text-foreground mb-2">Delete Zone?</h3>
             <p className="text-sm text-muted-foreground mb-5">All tables in this zone will be unassigned. This cannot be undone.</p>
             <div className="flex gap-3">
-              <button onClick={() => setDeleteConfirm(null)} className="flex-1 py-2.5 rounded-xl text-sm font-semibold text-muted-foreground" style={{ background: 'rgba(30,41,59,0.5)', border: '1px solid rgba(100,116,139,0.2)' }}>
+              <button onClick={() => setDeleteConfirm(null)} className="flex-1 py-2.5 rounded-xl text-sm font-semibold text-muted-foreground" style={{ background: 'var(--muted)', border: '1px solid var(--border)' }}>
                 Cancel
               </button>
               <button onClick={() => handleDelete(deleteConfirm)} className="flex-1 py-2.5 rounded-xl text-sm font-bold" style={{ background: 'rgba(244,63,94,0.15)', border: '1px solid rgba(244,63,94,0.35)', color: '#f43f5e' }}>

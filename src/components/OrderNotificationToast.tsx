@@ -66,8 +66,9 @@ function OrderToastCard({
         borderRadius: '16px',
         overflow: 'hidden',
         boxShadow: '0 25px 50px -12px rgba(0,0,0,0.6)',
-        background: 'rgba(15,23,42,0.97)',
-        border: '1px solid rgba(16,185,129,0.35)',
+        background: 'var(--card)',
+        border: '1px solid color-mix(in srgb, var(--status-available) 45%, var(--border))',
+        color: 'var(--foreground)',
       }}
     >
       {/* Header */}

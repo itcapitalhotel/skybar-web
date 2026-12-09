@@ -57,8 +57,8 @@ function KeyButton({
         size === 'lg' ? 'min-h-[56px] text-xl' : 'min-h-[44px] text-base',
         wide ? 'flex-[1.6]' : 'flex-1',
         danger
-          ? 'bg-rose-500/15 border-rose-500/30 text-rose-300'
-          : 'bg-slate-800/90 border-slate-600/60 text-foreground',
+          ? 'bg-rose-500/15 border-rose-500/30 text-rose-400'
+          : 'bg-muted border-border text-foreground',
         className,
       ].join(' ')}
     >
@@ -158,7 +158,7 @@ export default function VirtualKeyboard({
   if (isNumeric) {
     return (
       <div
-        className={`rounded-2xl border border-cyan-500/25 bg-slate-950/95 p-3 shadow-2xl ${className}`}
+        className={`rounded-2xl border border-border bg-card p-3 shadow-xl ${className}`}
         role="group"
         aria-label={title ?? 'Number keyboard'}
       >
@@ -186,12 +186,12 @@ export default function VirtualKeyboard({
 
   return (
     <div
-      className={`rounded-2xl border border-slate-600/50 bg-slate-950/95 p-2.5 shadow-2xl ${className}`}
+      className={`rounded-2xl border border-border bg-card p-2.5 shadow-xl ${className}`}
       role="group"
       aria-label={title ?? 'On-screen keyboard'}
     >
       <div className="flex items-center justify-between mb-2 px-1">
-        <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+        <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
           {title ?? 'On-screen keyboard'}
         </p>
         {onClose ? (

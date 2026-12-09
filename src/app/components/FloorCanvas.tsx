@@ -35,10 +35,10 @@ interface FloorCanvasProps {
 }
 
 const STATUS_COLORS: Record<string, { ring: string; bg: string; label: string; text: string; glow: string }> = {
-  available: { ring: '#10b981', bg: 'rgba(16,185,129,0.28)', label: 'Free', text: '#10b981', glow: 'rgba(16,185,129,0.35)' },
-  occupied:  { ring: '#f43f5e', bg: 'rgba(244,63,94,0.28)',  label: 'Occupied', text: '#f43f5e', glow: 'rgba(244,63,94,0.3)' },
-  reserved:  { ring: '#f59e0b', bg: 'rgba(245,158,11,0.28)', label: 'Reserved', text: '#f59e0b', glow: 'rgba(245,158,11,0.3)' },
-  bill:      { ring: '#06b6d4', bg: 'rgba(6,182,212,0.28)',  label: 'Bill Ready', text: '#06b6d4', glow: 'rgba(6,182,212,0.3)' },
+  available: { ring: 'var(--status-available)', bg: 'color-mix(in srgb, var(--status-available) 20%, transparent)', label: 'Free', text: 'var(--status-available)', glow: 'color-mix(in srgb, var(--status-available) 35%, transparent)' },
+  occupied:  { ring: 'var(--status-occupied)', bg: 'color-mix(in srgb, var(--status-occupied) 18%, transparent)', label: 'Occupied', text: 'var(--status-occupied)', glow: 'color-mix(in srgb, var(--status-occupied) 30%, transparent)' },
+  reserved:  { ring: 'var(--status-reserved)', bg: 'color-mix(in srgb, var(--status-reserved) 20%, transparent)', label: 'Reserved', text: 'var(--status-reserved)', glow: 'color-mix(in srgb, var(--status-reserved) 30%, transparent)' },
+  bill:      { ring: 'var(--status-bill)', bg: 'color-mix(in srgb, var(--status-bill) 18%, transparent)', label: 'Bill Ready', text: 'var(--status-bill)', glow: 'color-mix(in srgb, var(--status-bill) 30%, transparent)' },
 };
 
 function getTableDimensions(shape: TableShape, scale?: number) {
@@ -59,9 +59,9 @@ function BlueprintBg({ zoneColor }: { zoneColor: string }) {
         backgroundImage: `
           linear-gradient(${zoneColor} 1px, transparent 1px),
           linear-gradient(90deg, ${zoneColor} 1px, transparent 1px),
-          linear-gradient(rgba(15,23,42,0.0) 1px, transparent 1px),
-          linear-gradient(90deg, rgba(15,23,42,0.0) 1px, transparent 1px),
-          linear-gradient(135deg, #0a1628 0%, #0f172a 100%)
+          linear-gradient(var(--floor-line) 1px, transparent 1px),
+          linear-gradient(90deg, var(--floor-line) 1px, transparent 1px),
+          linear-gradient(135deg, var(--floor-canvas-2) 0%, var(--floor-canvas) 100%)
         `,
         backgroundSize: '80px 80px, 80px 80px, 20px 20px, 20px 20px, 100% 100%',
         pointerEvents: 'none',
@@ -129,8 +129,8 @@ function ShapePicker({ tableId, currentShape, onChangeShape, onClose }: {
         top: -10,
         left: '110%',
         zIndex: 200,
-        background: '#1e293b',
-        border: '1px solid rgba(100,116,139,0.4)',
+        background: 'var(--card)',
+        border: '1px solid var(--border)',
         borderRadius: 10,
         padding: '6px 4px',
         display: 'flex',
@@ -141,7 +141,7 @@ function ShapePicker({ tableId, currentShape, onChangeShape, onClose }: {
       }}
       onClick={e => e.stopPropagation()}
     >
-      <span style={{ fontSize: 9, color: '#64748b', fontWeight: 700, letterSpacing: '0.1em', textTransform: 'uppercase', padding: '2px 8px 4px' }}>Shape</span>
+      <span style={{ fontSize: 9, color: 'var(--floor-muted)', fontWeight: 700, letterSpacing: '0.1em', textTransform: 'uppercase', padding: '2px 8px 4px' }}>Shape</span>
       {shapes.map(s => (
         <button
           key={s.value}
@@ -154,7 +154,7 @@ function ShapePicker({ tableId, currentShape, onChangeShape, onClose }: {
             borderRadius: 6,
             background: currentShape === s.value ? 'rgba(6,182,212,0.15)' : 'transparent',
             border: currentShape === s.value ? '1px solid rgba(6,182,212,0.4)' : '1px solid transparent',
-            color: currentShape === s.value ? '#06b6d4' : '#94a3b8',
+            color: currentShape === s.value ? 'var(--primary)' : 'var(--floor-ink)',
             fontSize: 11,
             fontWeight: 600,
             cursor: 'pointer',
@@ -162,7 +162,7 @@ function ShapePicker({ tableId, currentShape, onChangeShape, onClose }: {
             textAlign: 'left',
           }}
         >
-          <TableShapeIcon shape={s.value} size={12} color={currentShape === s.value ? '#06b6d4' : '#64748b'} />
+          <TableShapeIcon shape={s.value} size={12} color={currentShape === s.value ? 'var(--primary)' : 'var(--floor-muted)'} />
           {s.label}
         </button>
       ))}
@@ -239,7 +239,7 @@ const TableNode = React.memo(function TableNode({
       )}
 
       {/* Table label */}
-      <span style={{ fontSize: isStool ? 9 : 13, fontWeight: 800, color: '#f1f5f9', letterSpacing: '0.02em', lineHeight: 1 }}>
+      <span style={{ fontSize: isStool ? 9 : 13, fontWeight: 800, color: 'var(--table-label)', letterSpacing: '0.02em', lineHeight: 1 }}>
         {table.label}
       </span>
 
@@ -253,11 +253,11 @@ const TableNode = React.memo(function TableNode({
       {/* Guests / timer */}
       {!isStool && table.status !== 'available' && table.status !== 'reserved' && (
         <div style={{ display: 'flex', gap: 6, marginTop: 4, alignItems: 'center' }}>
-          <span style={{ fontSize: 9, color: '#94a3b8', display: 'flex', alignItems: 'center', gap: 2 }}>
+          <span style={{ fontSize: 9, color: 'var(--table-meta)', display: 'flex', alignItems: 'center', gap: 2 }}>
             <Users size={8} />{table.guests}
           </span>
           {table.seatedMinutes > 0 && (
-            <span style={{ fontSize: 9, color: '#94a3b8', display: 'flex', alignItems: 'center', gap: 2 }}>
+            <span style={{ fontSize: 9, color: 'var(--table-meta)', display: 'flex', alignItems: 'center', gap: 2 }}>
               <Clock size={8} />{formatTimer(table.seatedMinutes)}
             </span>
           )}
@@ -266,7 +266,7 @@ const TableNode = React.memo(function TableNode({
 
       {/* Order total */}
       {!isStool && table.orderTotal > 0 && (
-        <span style={{ fontSize: 9, color: '#f1f5f9', fontWeight: 700, marginTop: 2, display: 'flex', alignItems: 'center', gap: 1 }}>
+        <span style={{ fontSize: 9, color: 'var(--table-label)', fontWeight: 700, marginTop: 2, display: 'flex', alignItems: 'center', gap: 1 }}>
           <DollarSign size={8} />{table.orderTotal.toFixed(2)}
         </span>
       )}
@@ -276,7 +276,7 @@ const TableNode = React.memo(function TableNode({
         <span style={{
           position: 'absolute', top: -9, right: -4,
           fontSize: 8, fontWeight: 700, padding: '1px 5px', borderRadius: 8,
-          background: 'rgba(245,158,11,0.2)', border: '1px solid rgba(245,158,11,0.4)', color: '#f59e0b', whiteSpace: 'nowrap',
+          background: 'color-mix(in srgb, var(--tone-amber) 16%, transparent)', border: '1px solid color-mix(in srgb, var(--tone-amber) 40%, transparent)', color: 'var(--tone-amber)', whiteSpace: 'nowrap',
         }}>
           ${table.minSpend} Min
         </span>
@@ -688,10 +688,10 @@ function ZonePage({
         }}
       >
         <div style={{ width: 8, height: 8, borderRadius: '50%', background: zone.color, boxShadow: `0 0 8px ${zone.color}` }} />
-        <span style={{ fontSize: 13, fontWeight: 700, color: zone.color, letterSpacing: '0.04em' }}>{zone.label}</span>
-        <span style={{ fontSize: 11, color: '#64748b', marginLeft: 4 }}>{zone.description}</span>
+        <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--floor-ink)', letterSpacing: '0.04em' }}>{zone.label}</span>
+        <span style={{ fontSize: 11, color: 'var(--floor-muted)', marginLeft: 4 }}>{zone.description}</span>
         <div style={{ flex: 1 }} />
-        <span style={{ fontSize: 10, color: '#475569', fontWeight: 600 }}>
+        <span style={{ fontSize: 10, color: 'var(--floor-muted)', fontWeight: 600 }}>
           {tables.length} table{tables.length !== 1 ? 's' : ''}
           {' · '}
           {tables.filter(t => t.status === 'available').length} free
@@ -701,14 +701,14 @@ function ZonePage({
             <button
               onClick={onReset}
               disabled={saving}
-              style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '4px 10px', borderRadius: 8, background: 'rgba(100,116,139,0.15)', border: '1px solid rgba(100,116,139,0.3)', color: '#94a3b8', fontSize: 11, fontWeight: 600, cursor: saving ? 'not-allowed' : 'pointer', opacity: saving ? 0.6 : 1 }}
+              style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '4px 10px', borderRadius: 8, background: 'var(--muted)', border: '1px solid var(--border)', color: 'var(--floor-ink)', fontSize: 11, fontWeight: 600, cursor: saving ? 'not-allowed' : 'pointer', opacity: saving ? 0.6 : 1 }}
             >
               <RotateCcw size={10} /> Reset
             </button>
             <button
               onClick={() => { void onSave(); }}
               disabled={saving}
-              style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '4px 10px', borderRadius: 8, background: 'rgba(16,185,129,0.15)', border: '1px solid rgba(16,185,129,0.4)', color: '#10b981', fontSize: 11, fontWeight: 700, cursor: saving ? 'not-allowed' : 'pointer', opacity: saving ? 0.6 : 1 }}
+              style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '4px 10px', borderRadius: 8, background: 'color-mix(in srgb, var(--status-available) 14%, transparent)', border: '1px solid color-mix(in srgb, var(--status-available) 40%, transparent)', color: 'var(--status-available)', fontSize: 11, fontWeight: 700, cursor: saving ? 'not-allowed' : 'pointer', opacity: saving ? 0.6 : 1 }}
             >
               <Save size={10} /> {saving ? 'Saving…' : 'Save Layout'}
             </button>
@@ -808,8 +808,8 @@ function ZonePage({
                 border: '1px solid rgba(245,158,11,0.25)',
                 pointerEvents: 'none',
               }}>
-                <Move size={10} style={{ color: '#f59e0b' }} />
-                <span style={{ fontSize: 10, color: '#f59e0b', fontWeight: 600 }}>Draw the room, then drag tables onto it · Save Layout stores this zone</span>
+                <Move size={10} style={{ color: 'var(--tone-amber)' }} />
+                <span style={{ fontSize: 10, color: 'var(--tone-amber)', fontWeight: 600 }}>Draw the room, then drag tables onto it · Save Layout stores this zone</span>
               </div>
             )}
 
@@ -1015,12 +1015,12 @@ export default function FloorCanvas({
           alignItems: 'center',
           gap: 2,
           padding: '6px 12px',
-          borderBottom: '1px solid rgba(100,116,139,0.15)',
-          background: 'rgba(15,23,42,0.6)',
+          background: 'var(--floor-bar)',
+          borderBottom: '1px solid var(--border)',
           flexShrink: 0,
           overflowX: 'auto',
         }}>
-          <span style={{ fontSize: 10, color: '#475569', fontWeight: 700, letterSpacing: '0.1em', textTransform: 'uppercase', marginRight: 6, whiteSpace: 'nowrap' }}>Floor Plans:</span>
+          <span style={{ fontSize: 10, color: 'var(--floor-muted)', fontWeight: 700, letterSpacing: '0.1em', textTransform: 'uppercase', marginRight: 6, whiteSpace: 'nowrap' }}>Floor Plans:</span>
           {zoneList.map((z, idx) => (
             <button
               key={z.id}
@@ -1033,7 +1033,7 @@ export default function FloorCanvas({
                 borderRadius: 8,
                 background: activeZoneIdx === idx ? `${z.color}18` : 'transparent',
                 border: `1px solid ${activeZoneIdx === idx ? z.color + '55' : 'transparent'}`,
-                color: activeZoneIdx === idx ? z.color : '#64748b',
+                color: activeZoneIdx === idx ? 'var(--floor-ink)' : 'var(--floor-muted)',
                 fontSize: 11,
                 fontWeight: 700,
                 cursor: 'pointer',
@@ -1053,14 +1053,14 @@ export default function FloorCanvas({
             <button
               onClick={() => setActiveZoneIdx(i => Math.max(0, i - 1))}
               disabled={activeZoneIdx === 0}
-              style={{ padding: '3px 6px', borderRadius: 6, background: 'rgba(100,116,139,0.1)', border: '1px solid rgba(100,116,139,0.2)', color: activeZoneIdx === 0 ? '#334155' : '#94a3b8', cursor: activeZoneIdx === 0 ? 'not-allowed' : 'pointer' }}
+              style={{ padding: '3px 6px', borderRadius: 6, background: 'var(--muted)', border: '1px solid var(--border)', color: activeZoneIdx === 0 ? 'var(--floor-faint)' : 'var(--floor-ink)', cursor: activeZoneIdx === 0 ? 'not-allowed' : 'pointer' }}
             >
               <ChevronLeft size={12} />
             </button>
             <button
               onClick={() => setActiveZoneIdx(i => Math.min(Math.max(zoneList.length - 1, 0), i + 1))}
               disabled={zoneList.length === 0 || activeZoneIdx >= zoneList.length - 1}
-              style={{ padding: '3px 6px', borderRadius: 6, background: 'rgba(100,116,139,0.1)', border: '1px solid rgba(100,116,139,0.2)', color: zoneList.length === 0 || activeZoneIdx >= zoneList.length - 1 ? '#334155' : '#94a3b8', cursor: zoneList.length === 0 || activeZoneIdx >= zoneList.length - 1 ? 'not-allowed' : 'pointer' }}
+              style={{ padding: '3px 6px', borderRadius: 6, background: 'var(--muted)', border: '1px solid var(--border)', color: zoneList.length === 0 || activeZoneIdx >= zoneList.length - 1 ? 'var(--floor-faint)' : 'var(--floor-ink)', cursor: zoneList.length === 0 || activeZoneIdx >= zoneList.length - 1 ? 'not-allowed' : 'pointer' }}
             >
               <ChevronRight size={12} />
             </button>
@@ -1074,11 +1074,11 @@ export default function FloorCanvas({
         alignItems: 'center',
         gap: 6,
         padding: '5px 12px',
-        borderBottom: '1px solid rgba(100,116,139,0.12)',
-        background: 'rgba(15,23,42,0.5)',
+        background: 'var(--floor-bar)',
+        borderBottom: '1px solid var(--border)',
         flexShrink: 0,
       }}>
-        <span style={{ fontSize: 10, color: '#94a3b8', fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', marginRight: 2 }}>Zoom</span>
+        <span style={{ fontSize: 10, color: 'var(--floor-muted)', fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', marginRight: 2 }}>Zoom</span>
         <button
           onClick={handleZoomOut}
           disabled={zoom <= MIN_ZOOM}
@@ -1088,7 +1088,7 @@ export default function FloorCanvas({
             width: 32, height: 32, borderRadius: 8,
             background: zoom <= MIN_ZOOM ? 'rgba(100,116,139,0.05)' : 'rgba(100,116,139,0.18)',
             border: '1px solid rgba(100,116,139,0.35)',
-            color: zoom <= MIN_ZOOM ? '#334155' : '#e2e8f0',
+            color: zoom <= MIN_ZOOM ? 'var(--floor-faint)' : 'var(--floor-ink)',
             cursor: zoom <= MIN_ZOOM ? 'not-allowed' : 'pointer',
           }}
         >
@@ -1113,7 +1113,7 @@ export default function FloorCanvas({
             width: 32, height: 32, borderRadius: 8,
             background: zoom >= MAX_ZOOM ? 'rgba(100,116,139,0.05)' : 'rgba(100,116,139,0.18)',
             border: '1px solid rgba(100,116,139,0.35)',
-            color: zoom >= MAX_ZOOM ? '#334155' : '#e2e8f0',
+            color: zoom >= MAX_ZOOM ? 'var(--floor-faint)' : 'var(--floor-ink)',
             cursor: zoom >= MAX_ZOOM ? 'not-allowed' : 'pointer',
           }}
         >
@@ -1127,7 +1127,7 @@ export default function FloorCanvas({
             padding: '2px 8px', height: 32, borderRadius: 8,
             background: zoom === 1 ? 'rgba(6,182,212,0.16)' : 'rgba(100,116,139,0.18)',
             border: `1px solid ${zoom === 1 ? 'rgba(6,182,212,0.45)' : 'rgba(100,116,139,0.35)'}`,
-            color: zoom === 1 ? '#06b6d4' : '#e2e8f0',
+            color: zoom === 1 ? 'var(--primary)' : 'var(--floor-ink)',
             cursor: 'pointer',
             fontSize: 12,
             fontWeight: 700,
@@ -1144,7 +1144,7 @@ export default function FloorCanvas({
             height: 32, padding: '0 10px', borderRadius: 8,
             background: 'rgba(6,182,212,0.12)',
             border: '1px solid rgba(6,182,212,0.35)',
-            color: '#67e8f9',
+            color: 'var(--primary)',
             cursor: 'pointer',
             fontSize: 11,
             fontWeight: 700,
@@ -1153,7 +1153,7 @@ export default function FloorCanvas({
           <Maximize2 size={13} />
           Fit
         </button>
-        <span style={{ fontSize: 10, color: '#64748b', marginLeft: 4 }}>Ctrl + scroll to zoom</span>
+        <span style={{ fontSize: 10, color: 'var(--floor-muted)', marginLeft: 4 }}>Ctrl + scroll to zoom</span>
         {editMode ? (
           <div style={{ marginLeft: 10 }}>
             <LayoutToolBar

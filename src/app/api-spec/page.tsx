@@ -2419,7 +2419,7 @@ export default function ApiSpecPage() {
   return (
     <div className="min-h-screen bg-background text-foreground" style={{ fontFamily: 'DM Sans, sans-serif' }}>
       {/* Header */}
-      <div style={{ background: 'rgba(15,23,42,0.97)', borderBottom: '1px solid rgba(100,116,139,0.15)', backdropFilter: 'blur(20px)' }} className="sticky top-0 z-30">
+      <div style={{ background: 'var(--card)', borderBottom: '1px solid rgba(100,116,139,0.15)', backdropFilter: 'blur(20px)' }} className="sticky top-0 z-30">
         <div className="max-w-screen-xl mx-auto px-4 md:px-6 py-3 md:py-4 flex items-center gap-3 md:gap-4">
           <Link href="/" className="flex items-center gap-2 text-muted-foreground hover:text-foreground transition-colors flex-shrink-0">
             <ArrowLeft size={16} />
@@ -2456,7 +2456,7 @@ export default function ApiSpecPage() {
               { label: 'Content-Type', value: 'application/json', icon: <Database size={13} /> },
               { label: 'Total Endpoints', value: `${totalEndpoints} endpoints`, icon: <Globe size={13} /> },
             ].map(item => (
-              <div key={item.label} className="rounded-xl p-3" style={{ background: 'rgba(15,23,42,0.6)', border: '1px solid rgba(100,116,139,0.15)' }}>
+              <div key={item.label} className="rounded-xl p-3" style={{ background: 'var(--muted)', border: '1px solid rgba(100,116,139,0.15)' }}>
                 <div className="flex items-center gap-1.5 text-muted-foreground mb-1">{item.icon}<span className="text-xs">{item.label}</span></div>
                 <p className="text-xs font-semibold text-foreground font-mono">{item.value}</p>
               </div>
@@ -2465,8 +2465,8 @@ export default function ApiSpecPage() {
         </div>
 
         {/* Global Headers */}
-        <div className="rounded-2xl overflow-hidden" style={{ background: 'rgba(15,23,42,0.8)', border: '1px solid rgba(100,116,139,0.15)' }}>
-          <div className="px-5 py-3 border-b border-border/40" style={{ background: 'rgba(30,41,59,0.4)' }}>
+        <div className="rounded-2xl overflow-hidden" style={{ background: 'var(--card)', border: '1px solid rgba(100,116,139,0.15)' }}>
+          <div className="px-5 py-3 border-b border-border/40" style={{ background: 'var(--muted)' }}>
             <h3 className="text-sm font-bold text-foreground flex items-center gap-2"><Lock size={14} className="text-amber-400" />Global Request Headers</h3>
           </div>
           <div className="p-5">
@@ -2478,8 +2478,8 @@ Accept: application/json`} />
         </div>
 
         {/* Role Permissions */}
-        <div className="rounded-2xl overflow-hidden" style={{ background: 'rgba(15,23,42,0.8)', border: '1px solid rgba(100,116,139,0.15)' }}>
-          <div className="px-5 py-3 border-b border-border/40" style={{ background: 'rgba(30,41,59,0.4)' }}>
+        <div className="rounded-2xl overflow-hidden" style={{ background: 'var(--card)', border: '1px solid rgba(100,116,139,0.15)' }}>
+          <div className="px-5 py-3 border-b border-border/40" style={{ background: 'var(--muted)' }}>
             <h3 className="text-sm font-bold text-foreground flex items-center gap-2">👑 Role-Based Access Control (RBAC)</h3>
           </div>
           <div className="divide-y divide-border/30">
@@ -2493,8 +2493,8 @@ Accept: application/json`} />
         </div>
 
         {/* Error Responses */}
-        <div className="rounded-2xl overflow-hidden" style={{ background: 'rgba(15,23,42,0.8)', border: '1px solid rgba(100,116,139,0.15)' }}>
-          <div className="px-5 py-3 border-b border-border/40" style={{ background: 'rgba(30,41,59,0.4)' }}>
+        <div className="rounded-2xl overflow-hidden" style={{ background: 'var(--card)', border: '1px solid rgba(100,116,139,0.15)' }}>
+          <div className="px-5 py-3 border-b border-border/40" style={{ background: 'var(--muted)' }}>
             <h3 className="text-sm font-bold text-foreground flex items-center gap-2">⚠️ Standard Error Response Format</h3>
           </div>
           <div className="p-5">
@@ -2526,7 +2526,7 @@ Accept: application/json`} />
             API Modules
           </h2>
           {API_SECTIONS.map(section => (
-            <div key={section.id} className="rounded-2xl overflow-hidden" style={{ background: 'rgba(15,23,42,0.8)', border: `1px solid ${section.color}25` }}>
+            <div key={section.id} className="rounded-2xl overflow-hidden" style={{ background: 'var(--card)', border: `1px solid ${section.color}25` }}>
               <button
                 onClick={() => setActiveSection(activeSection === section.id ? null : section.id)}
                 className="w-full flex items-center gap-3 px-5 py-4 hover:bg-white/[0.02] transition-all text-left"

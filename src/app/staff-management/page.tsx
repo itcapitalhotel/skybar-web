@@ -11,13 +11,13 @@ import { useAuthRole } from '@/hooks/useAuthUser';
 import type { StaffUser, UserRole, CreateUserRequest, UpdateUserRequest } from '@/lib/api/types';
 
 const ROLE_CONFIG: Record<UserRole, { color: string; bg: string; border: string; icon: string; label: string }> = {
-  Admin:     { color: '#f59e0b', bg: 'rgba(245,158,11,0.12)',  border: 'rgba(245,158,11,0.35)',  icon: '👑', label: 'Admin' },
-  Manager:   { color: '#a855f7', bg: 'rgba(168,85,247,0.12)', border: 'rgba(168,85,247,0.35)', icon: '🎯', label: 'Manager' },
-  Supervisor:{ color: '#818cf8', bg: 'rgba(129,140,248,0.12)', border: 'rgba(129,140,248,0.35)', icon: '📋', label: 'Supervisor' },
-  Finance:   { color: '#34d399', bg: 'rgba(52,211,153,0.12)', border: 'rgba(52,211,153,0.35)', icon: '💰', label: 'Finance' },
-  Service:   { color: '#38bdf8', bg: 'rgba(56,189,248,0.12)', border: 'rgba(56,189,248,0.35)', icon: '🛎️', label: 'Service' },
-  Bartender: { color: '#06b6d4', bg: 'rgba(6,182,212,0.12)',  border: 'rgba(6,182,212,0.35)',  icon: '🍸', label: 'Bartender' },
-  Cashier:   { color: '#10b981', bg: 'rgba(16,185,129,0.12)', border: 'rgba(16,185,129,0.35)', icon: '💳', label: 'Cashier' },
+  Admin:     { color: '#b45309', bg: 'rgba(245,158,11,0.12)',  border: 'rgba(245,158,11,0.35)',  icon: '👑', label: 'Admin' },
+  Manager:   { color: '#7c3aed', bg: 'rgba(168,85,247,0.12)', border: 'rgba(168,85,247,0.35)', icon: '🎯', label: 'Manager' },
+  Supervisor:{ color: '#4f46e5', bg: 'rgba(129,140,248,0.12)', border: 'rgba(129,140,248,0.35)', icon: '📋', label: 'Supervisor' },
+  Finance:   { color: '#047857', bg: 'rgba(52,211,153,0.12)', border: 'rgba(52,211,153,0.35)', icon: '💰', label: 'Finance' },
+  Service:   { color: '#0369a1', bg: 'rgba(56,189,248,0.12)', border: 'rgba(56,189,248,0.35)', icon: '🛎️', label: 'Service' },
+  Bartender: { color: '#0e7490', bg: 'rgba(6,182,212,0.12)',  border: 'rgba(6,182,212,0.35)',  icon: '🍸', label: 'Bartender' },
+  Cashier:   { color: '#047857', bg: 'rgba(16,185,129,0.12)', border: 'rgba(16,185,129,0.35)', icon: '💳', label: 'Cashier' },
 };
 
 const STATUS_CONFIG: Record<string, { label: string; color: string; dot: string }> = {
@@ -231,7 +231,7 @@ export default function StaffManagementPage() {
       )}
 
       {/* Header */}
-      <div style={{ background: 'rgba(15,23,42,0.95)', borderBottom: '1px solid rgba(100,116,139,0.15)', backdropFilter: 'blur(20px)' }} className="sticky top-0 z-30">
+      <div style={{ background: 'var(--card)', borderBottom: '1px solid rgba(100,116,139,0.15)', backdropFilter: 'blur(20px)' }} className="sticky top-0 z-30">
         <div className="max-w-screen-xl mx-auto px-3 md:px-6 py-3 md:py-4 flex items-center gap-3 md:gap-4">
           <Link href="/" className="flex items-center gap-2 text-muted-foreground hover:text-foreground transition-colors flex-shrink-0">
             <ArrowLeft size={16} />
@@ -265,10 +265,10 @@ export default function StaffManagementPage() {
         {/* Stats */}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
           {[
-            { label: 'Total Staff', value: stats.total, icon: <Users size={16} />, color: '#f59e0b' },
-            { label: 'On Shift', value: stats.onShift, icon: <Clock size={16} />, color: '#06b6d4' },
-            { label: 'Active', value: stats.active, icon: <UserCheck size={16} />, color: '#10b981' },
-            { label: 'Inactive', value: stats.inactive, icon: <UserX size={16} />, color: '#64748b' },
+            { label: 'Total Staff', value: stats.total, icon: <Users size={16} />, color: '#b45309' },
+            { label: 'On Shift', value: stats.onShift, icon: <Clock size={16} />, color: '#0e7490' },
+            { label: 'Active', value: stats.active, icon: <UserCheck size={16} />, color: '#047857' },
+            { label: 'Inactive', value: stats.inactive, icon: <UserX size={16} />, color: '#475569' },
           ].map(stat => (
             <div key={stat.label} className="rounded-2xl p-4" style={{ background: `${stat.color}08`, border: `1px solid ${stat.color}20` }}>
               <div className="flex items-center gap-2 mb-2" style={{ color: stat.color }}>{stat.icon}<span className="text-xs font-medium text-muted-foreground">{stat.label}</span></div>
@@ -315,7 +315,7 @@ export default function StaffManagementPage() {
               const rc = ROLE_CONFIG[user.role];
               const sc = STATUS_CONFIG[user.status] ?? STATUS_CONFIG.inactive;
               return (
-                <div key={user.id} className="rounded-2xl p-4 md:p-5 flex flex-col gap-4 transition-all hover:scale-[1.01]" style={{ background: 'rgba(15,23,42,0.8)', border: `1px solid ${rc.color}20` }}>
+                <div key={user.id} className="rounded-2xl p-4 md:p-5 flex flex-col gap-4 transition-all hover:scale-[1.01]" style={{ background: 'var(--card)', border: `1px solid ${rc.color}20` }}>
                   <div className="flex items-start gap-3">
                     {/* Avatar */}
                     <div className="w-11 h-11 rounded-xl flex items-center justify-center text-sm font-bold flex-shrink-0" style={{ background: rc.bg, border: `1px solid ${rc.border}`, color: rc.color }}>
@@ -386,7 +386,7 @@ export default function StaffManagementPage() {
       {/* Delete Confirm */}
       {canDelete && deleteConfirm && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ background: 'rgba(0,0,0,0.7)', backdropFilter: 'blur(8px)' }}>
-          <div className="rounded-2xl p-6 w-full max-w-sm" style={{ background: 'rgba(15,23,42,0.98)', border: '1px solid rgba(239,68,68,0.3)' }}>
+          <div className="rounded-2xl p-6 w-full max-w-sm" style={{ background: 'var(--card)', border: '1px solid rgba(239,68,68,0.3)' }}>
             <h3 className="text-base font-bold text-foreground mb-2">Remove Staff Member?</h3>
             <p className="text-sm text-muted-foreground mb-5">This will permanently delete the account and revoke all access.</p>
             <div className="flex gap-3">
@@ -472,7 +472,7 @@ export default function StaffManagementPage() {
                             style={{
                               background: form.role === r ? rc.bg : 'rgba(100,116,139,0.06)',
                               border: `1px solid ${form.role === r ? rc.border : 'rgba(100,116,139,0.15)'}`,
-                              color: form.role === r ? rc.color : '#94a3b8',
+                              color: form.role === r ? rc.color : 'var(--muted-foreground)',
                             }}
                           >
                             <span>{rc.icon}</span>{rc.label}

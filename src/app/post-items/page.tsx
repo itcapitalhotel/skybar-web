@@ -366,14 +366,14 @@ export default function PostItemsPage() {
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
           {[
             { label: 'Total Items', value: stats.total, icon: <Layers size={16} />, color: '#ec4899' },
-            { label: 'Live on Menu', value: stats.live, icon: <Eye size={16} />, color: '#10b981' },
+            { label: 'Live on Menu', value: stats.live, icon: <Eye size={16} />, color: 'var(--status-available)' },
             { label: 'Hidden', value: stats.hidden, icon: <EyeOff size={16} />, color: '#64748b' },
-            { label: 'Popular', value: stats.popular, icon: <Star size={16} />, color: '#f59e0b' },
+            { label: 'Popular', value: stats.popular, icon: <Star size={16} />, color: 'var(--tone-amber)' },
           ].map((stat) => (
             <div
               key={stat.label}
               className="rounded-2xl p-4 glass-card border"
-              style={{ borderColor: `${stat.color}25` }}
+              style={{ borderColor: `color-mix(in srgb, ${stat.color} 28%, var(--border))` }}
             >
               <div className="flex items-center gap-2 mb-2" style={{ color: stat.color }}>
                 {stat.icon}
@@ -447,7 +447,7 @@ export default function PostItemsPage() {
                     <div className="flex items-center gap-2 flex-wrap mb-1">
                       <span
                         className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full border"
-                        style={{ background: 'rgba(100,116,139,0.12)', borderColor: 'rgba(100,116,139,0.25)', color: '#94a3b8' }}
+                        style={{ background: 'rgba(100,116,139,0.12)', borderColor: 'rgba(100,116,139,0.25)', color: 'var(--muted-foreground)' }}
                       >
                         <Tag size={9} />
                         {labelById[item.categoryId] ?? item.category}

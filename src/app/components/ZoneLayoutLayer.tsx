@@ -55,12 +55,12 @@ function fillFor(kind: LayoutKind, zoneColor: string): string {
 
 function strokeFor(kind: LayoutKind, zoneColor: string): string {
   switch (kind) {
-    case 'wall': return '#e2e8f0';
+    case 'wall': return 'var(--floor-ink)';
     case 'room': return `${zoneColor}99`;
-    case 'bar': return '#fbbf24';
-    case 'stage': return '#c4b5fd';
-    case 'dance': return '#67e8f9';
-    case 'circle': return '#e2e8f0';
+    case 'bar': return 'var(--tone-amber)';
+    case 'stage': return 'var(--tone-violet)';
+    case 'dance': return 'var(--tone-cyan)';
+    case 'circle': return 'var(--floor-ink)';
     default: return 'transparent';
   }
 }
@@ -150,7 +150,7 @@ export function LayoutToolBar({
 }) {
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
-      <span style={{ fontSize: 10, color: '#94a3b8', fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', marginRight: 4 }}>
+      <span style={{ fontSize: 10, color: 'var(--floor-muted)', fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', marginRight: 4 }}>
         Draw
       </span>
       {TOOLS.filter((item) => item.id !== 'erase').map((item) => (
@@ -168,7 +168,7 @@ export function LayoutToolBar({
             borderRadius: 8,
             background: tool === item.id ? 'rgba(6,182,212,0.18)' : 'rgba(100,116,139,0.12)',
             border: `1px solid ${tool === item.id ? 'rgba(6,182,212,0.5)' : 'rgba(100,116,139,0.28)'}`,
-            color: tool === item.id ? '#67e8f9' : '#cbd5e1',
+            color: tool === item.id ? 'var(--primary)' : 'var(--floor-ink)',
             cursor: 'pointer',
             fontSize: 10,
             fontWeight: 700,

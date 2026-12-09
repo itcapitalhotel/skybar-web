@@ -67,8 +67,9 @@ function BookingReminderCard({
         borderRadius: '16px',
         overflow: 'hidden',
         boxShadow: '0 25px 50px -12px rgba(0,0,0,0.6)',
-        background: 'rgba(15,23,42,0.97)',
-        border: '1px solid rgba(245,158,11,0.35)',
+        background: 'var(--card)',
+        border: '1px solid color-mix(in srgb, var(--tone-amber) 45%, var(--border))',
+        color: 'var(--foreground)',
       }}
     >
       {/* Header */}
@@ -87,10 +88,10 @@ function BookingReminderCard({
             className="w-7 h-7 rounded-xl flex items-center justify-center"
             style={{ background: 'rgba(245,158,11,0.18)', border: '1px solid rgba(245,158,11,0.35)' }}
           >
-            <CalendarClock size={14} style={{ color: '#f59e0b' }} />
+            <CalendarClock size={14} style={{ color: 'var(--tone-amber)' }} />
           </div>
           <div>
-            <p className="text-xs font-bold leading-tight" style={{ color: '#f59e0b' }}>
+            <p className="text-xs font-bold leading-tight" style={{ color: 'var(--tone-amber)' }}>
               Arriving in 15 min
             </p>
             <p className="text-[10px] text-muted-foreground leading-tight">Reservation Reminder</p>
@@ -126,8 +127,8 @@ function BookingReminderCard({
         {/* Arrival time + party size */}
         <div className="flex items-center gap-3">
           <div className="flex items-center gap-1.5">
-            <CalendarClock size={11} style={{ color: '#f59e0b' }} className="flex-shrink-0" />
-            <span className="text-xs font-semibold" style={{ color: '#f59e0b' }}>
+            <CalendarClock size={11} style={{ color: 'var(--tone-amber)' }} className="flex-shrink-0" />
+            <span className="text-xs font-semibold" style={{ color: 'var(--tone-amber)' }}>
               {reminder.arrivalTime}
             </span>
           </div>

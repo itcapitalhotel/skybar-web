@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { ArrowLeftRight, Trash2, SplitSquareHorizontal, CreditCard, AlertTriangle, CheckCircle2, Clock, XCircle, Users, FileText, Minus, Plus, X, Printer } from 'lucide-react';
 import { TableData, OrderItem, calcOrderTotal } from './floorData';
 import type { UserRole } from '@/lib/api/types';
@@ -38,6 +39,13 @@ const ITEM_STATUS_CONFIG: Record<string, { label: string; color: string; icon: R
   Served: { label: 'Served', color: 'text-emerald-400 bg-emerald-500/15 border-emerald-500/25', icon: <CheckCircle2 size={10} /> },
   Voided: { label: 'Voided', color: 'text-rose-400 bg-rose-500/15 border-rose-500/25', icon: <XCircle size={10} /> },
 };
+
+function ModalPortal({ children }: { children: React.ReactNode }) {
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
+  if (!mounted) return null;
+  return createPortal(children, document.body);
+}
 
 function itemStatusConfig(status: string | undefined) {
   if (!status) return DEFAULT_ITEM_STATUS;
@@ -192,13 +200,13 @@ export default function OrderPanel({
     <div className="flex flex-col h-full min-h-0 overflow-hidden">
       {/* Panel Header */}
       <div className="px-4 py-3 border-b border-border flex-shrink-0">
-        <div className="flex items-start justify-between gap-2 mb-2">
+        <div className="flex items-start justify-between gap-3 mb-2">
           <div className="min-w-0">
-            <h3 className="text-sm font-bold text-foreground">{table.label}</h3>
+            <h3 className="text-base font-semibold text-foreground truncate">{table.label}</h3>
             <div className="flex items-center gap-2 text-xs text-muted-foreground mt-0.5">
-              <span className="flex items-center gap-1"><Users size={10} />{table.guests} Guests</span>
+              <span className="flex items-center gap-1"><Users size={12} />{table.guests} guests</span>
               <span>·</span>
-              <span>Staff: {table.staff}</span>
+              <span className="truncate">Staff: {table.staff}</span>
             </div>
           </div>
           <div className="flex gap-1.5 flex-shrink-0">
@@ -213,19 +221,19 @@ export default function OrderPanel({
                 }
                 onOpenTransfer();
               }}
-              className="flex items-center gap-1 px-2 py-1 rounded-lg bg-muted/50 border border-border text-muted-foreground hover:text-foreground hover:border-primary/50 transition-all text-xs"
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-muted/50 px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:border-primary/50 hover:text-foreground"
               title="Move check to another table"
             >
-              <ArrowLeftRight size={11} />
-              <span className="hidden xl:block">Change table</span>
+              <ArrowLeftRight size={14} />
+              <span>Move</span>
             </button>
             {activeItems.length === 0 ? (
               <button
                 onClick={() => { void onClearTable(); }}
-                className="flex items-center gap-1 px-2 py-1 rounded-lg bg-rose-500/10 border border-rose-500/20 text-rose-400 hover:bg-rose-500/20 transition-all text-xs"
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-rose-500/20 bg-rose-500/10 px-2.5 text-xs font-medium text-rose-400 transition-colors hover:bg-rose-500/20"
               >
-                <Trash2 size={11} />
-                <span className="hidden xl:block">Clear</span>
+                <Trash2 size={14} />
+                Clear
               </button>
             ) : null}
           </div>
@@ -252,100 +260,106 @@ export default function OrderPanel({
             return (
               <div
                 key={item.id}
-                className={`flex items-start gap-2 p-2.5 rounded-xl transition-all ${
-                  item.status === 'Voided' ? 'opacity-40' : 'hover:bg-muted/30'
+                className={`rounded-xl border border-border/80 bg-background/40 p-3 ${
+                  item.status === 'Voided' ? 'opacity-40' : ''
                 }`}
               >
-                <div className="flex-1 min-w-0">
-                  <p className="text-xs font-medium text-foreground leading-snug break-words">
-                    {item.status === 'Voided' || !onIncreaseItem ? (
-                      <span className="font-semibold text-muted-foreground text-tabular">{item.qty}x </span>
-                    ) : null}
-                    <BilingualItemName name={item.name} khmerName={item.khmerName} />
-                  </p>
-                  <div className="flex items-center gap-1.5 flex-wrap mt-1">
-                    {item.size ? (
-                      <span className="text-[10px] font-medium text-primary/90 bg-primary/10 border border-primary/20 px-1.5 py-0.5 rounded-md">
-                        {item.size}
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium leading-snug text-foreground break-words">
+                      {item.status === 'Voided' || !onIncreaseItem ? (
+                        <span className="font-semibold text-muted-foreground text-tabular">{item.qty}× </span>
+                      ) : null}
+                      <BilingualItemName name={item.name} khmerName={item.khmerName} />
+                    </p>
+                    <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                      {item.size ? (
+                        <span className="rounded-md border border-primary/20 bg-primary/10 px-1.5 py-0.5 text-[11px] font-medium text-primary">
+                          {item.size}
+                        </span>
+                      ) : null}
+                      <span className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px] font-semibold ${statusCfg.color}`}>
+                        {statusCfg.icon}
+                        {statusCfg.label}
                       </span>
-                    ) : null}
-                    <span className={`inline-flex items-center gap-0.5 text-[9px] font-semibold px-1.5 py-0.5 rounded-full border ${statusCfg.color}`}>
-                      {statusCfg.icon}
-                      {statusCfg.label}
-                    </span>
-                  </div>
-                  {item.status !== 'Voided' && onUpdateNote ? (
-                    <NoteField
-                      itemId={item.id}
-                      saved={item.notes ?? ''}
-                      draft={noteDrafts[item.id]}
-                      saving={savingNoteId === item.id}
-                      onDraft={(value) => setNoteDrafts((prev) => ({ ...prev, [item.id]: value }))}
-                      onSave={async (value) => {
-                        const next = value.trim();
-                        if (next === (item.notes ?? '').trim()) return;
-                        setSavingNoteId(item.id);
-                        try {
-                          await onUpdateNote(item.id, item.qty, next);
-                          setNoteDrafts((prev) => {
-                            const copy = { ...prev };
-                            delete copy[item.id];
-                            return copy;
-                          });
-                        } catch (err) {
-                          toast.error(err instanceof Error ? err.message : 'Could not save the note');
-                        } finally {
-                          setSavingNoteId(null);
-                        }
-                      }}
-                    />
-                  ) : item.notes ? (
-                    <p className="text-[10px] text-amber-400/80 mt-0.5 italic">Note: {item.notes}</p>
-                  ) : null}
-                </div>
-                <div className="flex items-center gap-1.5 flex-shrink-0">
-                  {item.status !== 'Voided' && onIncreaseItem && onDecreaseItem ? (
-                    <div className="flex items-center rounded-lg border border-border overflow-hidden">
-                      <button
-                        type="button"
-                        className="w-6 h-6 flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/50"
-                        onClick={() => {
-                          setDecreaseTarget(item);
-                          setDecreaseQty('1');
-                          setDecreaseReason('');
-                        }}
-                        aria-label="Decrease quantity"
-                      >
-                        <Minus size={11} />
-                      </button>
-                      <span className="w-5 text-center text-[11px] font-semibold tabular-nums">{item.qty}</span>
-                      <button
-                        type="button"
-                        className="w-6 h-6 flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/50"
-                        onClick={() => {
-                          setIncreaseTarget(item);
-                          setIncreaseQty('1');
-                        }}
-                        aria-label="Increase quantity"
-                      >
-                        <Plus size={11} />
-                      </button>
                     </div>
-                  ) : null}
-                  <span className="text-xs font-semibold text-foreground text-tabular">${(item.unitPrice * item.qty).toFixed(2)}</span>
-                  {item.status !== 'Voided' && (
+                  </div>
+                  <span className="shrink-0 text-sm font-semibold tabular-nums text-foreground">
+                    ${(item.unitPrice * item.qty).toFixed(2)}
+                  </span>
+                </div>
+                {item.status !== 'Voided' && onUpdateNote ? (
+                  <NoteField
+                    itemId={item.id}
+                    saved={item.notes ?? ''}
+                    draft={noteDrafts[item.id]}
+                    saving={savingNoteId === item.id}
+                    onDraft={(value) => setNoteDrafts((prev) => ({ ...prev, [item.id]: value }))}
+                    onSave={async (value) => {
+                      const next = value.trim();
+                      if (next === (item.notes ?? '').trim()) return;
+                      setSavingNoteId(item.id);
+                      try {
+                        await onUpdateNote(item.id, item.qty, next);
+                        setNoteDrafts((prev) => {
+                          const copy = { ...prev };
+                          delete copy[item.id];
+                          return copy;
+                        });
+                      } catch (err) {
+                        toast.error(err instanceof Error ? err.message : 'Could not save the note');
+                      } finally {
+                        setSavingNoteId(null);
+                      }
+                    }}
+                  />
+                ) : item.notes ? (
+                  <p className="mt-2 text-xs italic text-amber-400">Note: {item.notes}</p>
+                ) : null}
+                {item.status !== 'Voided' && (
+                  <div className="mt-2.5 flex items-center justify-between gap-2">
+                    {onIncreaseItem && onDecreaseItem ? (
+                      <div className="inline-flex items-center overflow-hidden rounded-lg border border-border">
+                        <button
+                          type="button"
+                          className="flex h-10 w-10 items-center justify-center text-muted-foreground hover:bg-muted hover:text-foreground"
+                          onClick={() => {
+                            setDecreaseTarget(item);
+                            setDecreaseQty('1');
+                            setDecreaseReason('');
+                          }}
+                          aria-label="Decrease quantity"
+                        >
+                          <Minus size={16} />
+                        </button>
+                        <span className="w-8 text-center text-sm font-semibold tabular-nums">{item.qty}</span>
+                        <button
+                          type="button"
+                          className="flex h-10 w-10 items-center justify-center text-muted-foreground hover:bg-muted hover:text-foreground"
+                          onClick={() => {
+                            setIncreaseTarget(item);
+                            setIncreaseQty('1');
+                          }}
+                          aria-label="Increase quantity"
+                        >
+                          <Plus size={16} />
+                        </button>
+                      </div>
+                    ) : <span />}
                     <button
+                      type="button"
                       onClick={() => {
                         setVoidTarget(item);
                         setVoidReason('');
                       }}
-                      className="w-6 h-6 rounded-lg flex items-center justify-center text-muted-foreground hover:text-rose-400 hover:bg-rose-500/10 transition-all"
+                      className="inline-flex h-10 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-muted-foreground hover:bg-rose-500/10 hover:text-rose-400"
                       title="Remove item"
                     >
-                      <XCircle size={13} />
+                      <XCircle size={15} />
+                      Remove
                     </button>
-                  )}
-                </div>
+                  </div>
+                )}
               </div>
             );
           })
@@ -373,24 +387,22 @@ export default function OrderPanel({
           </div>
         </div>
 
-        <div className="px-3 pb-3 pt-1 space-y-2">
-          <div className="grid grid-cols-1 gap-1.5">
+        <div className="space-y-2 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-1">
+          <div className={`grid gap-2 ${canSplit ? 'grid-cols-2' : 'grid-cols-1'}`}>
             {canSplit && (
               <button
                 onClick={onOpenSplit}
                 disabled={activeItems.length === 0}
-                className="flex flex-col items-center gap-1 py-2 px-1 rounded-xl bg-muted/50 border border-border text-muted-foreground hover:text-foreground hover:border-cyan-500/40 transition-all text-[10px] font-medium disabled:opacity-40"
+                className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-border bg-muted/50 text-sm font-medium text-foreground transition-colors hover:border-primary/40 disabled:opacity-40"
               >
-                <SplitSquareHorizontal size={14} />
+                <SplitSquareHorizontal size={16} />
                 Split
               </button>
             )}
-          </div>
-
-          <button
-            type="button"
-            disabled={activeItems.length === 0 || printingBill}
-            onClick={async () => {
+            <button
+              type="button"
+              disabled={activeItems.length === 0 || printingBill}
+              onClick={async () => {
               if (!table?.id || printingBill) return;
               setPrintingBill(true);
               try {
@@ -410,27 +422,29 @@ export default function OrderPanel({
                 setPrintingBill(false);
               }
             }}
-            className="w-full rounded-xl py-3 font-bold text-sm flex items-center justify-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed text-amber-400 bg-amber-500/15 border border-amber-500/25 hover:bg-amber-500/25 hover:border-amber-500/40 transition-all"
+            className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/15 text-sm font-medium text-amber-400 transition-colors hover:bg-amber-500/25 disabled:cursor-not-allowed disabled:opacity-40"
           >
             <Printer size={16} />
-            {printingBill ? 'Printing…' : 'BILL CHECKED'}
+            {printingBill ? 'Printing…' : 'Print bill'}
           </button>
+          </div>
 
           {canPay && (
             <button
               onClick={onOpenPayment}
               disabled={activeItems.length === 0}
-              className="w-full btn-primary rounded-xl py-3 font-bold text-sm flex items-center justify-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed neon-cyan"
+              className="btn-primary flex h-12 w-full items-center justify-center gap-2 rounded-xl text-base font-semibold disabled:cursor-not-allowed disabled:opacity-40"
             >
-              <CreditCard size={16} />
-              Pay Now (${total.toFixed(2)})
+              <CreditCard size={18} />
+              Pay ${total.toFixed(2)}
             </button>
           )}
         </div>
       </div>
 
       {increaseTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+        <ModalPortal>
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
           <div className="modal-overlay absolute inset-0" onClick={closeIncreaseModal} />
           <form
             className="relative w-full max-w-sm glass-card-elevated rounded-2xl border border-border p-5 fade-in"
@@ -488,10 +502,12 @@ export default function OrderPanel({
             </div>
           </form>
         </div>
+        </ModalPortal>
       )}
 
       {decreaseTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+        <ModalPortal>
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
           <div className="modal-overlay absolute inset-0" onClick={closeDecreaseModal} />
           <form
             className="relative w-full max-w-sm glass-card-elevated rounded-2xl border border-border p-5 fade-in"
@@ -569,10 +585,12 @@ export default function OrderPanel({
             </div>
           </form>
         </div>
+        </ModalPortal>
       )}
 
       {voidTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+        <ModalPortal>
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
           <div className="modal-overlay absolute inset-0" onClick={closeVoidModal} />
           <form
             className="relative w-full max-w-sm glass-card-elevated rounded-2xl border border-border p-5 fade-in"
@@ -640,6 +658,7 @@ export default function OrderPanel({
             </div>
           </form>
         </div>
+        </ModalPortal>
       )}
     </div>
   );
@@ -681,7 +700,7 @@ function NoteField({
           (e.currentTarget as HTMLInputElement).blur();
         }
       }}
-      className="mt-1 w-full rounded-md border border-border bg-muted/30 px-1.5 py-1 text-[10px] text-amber-200 placeholder:text-muted-foreground/70 placeholder:not-italic focus:outline-none focus:border-amber-400/40 disabled:opacity-60"
+      className="mt-2 w-full rounded-lg border border-border bg-muted/40 px-2.5 py-2 text-xs text-foreground placeholder:text-muted-foreground focus:border-primary/50 focus:outline-none disabled:opacity-60"
     />
   );
 }

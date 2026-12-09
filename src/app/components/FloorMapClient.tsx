@@ -26,7 +26,7 @@ import { applyBookingStatus, localDateString } from '@/lib/bookingTableStatus';
 import { getStaffIdForOrder } from '@/lib/staffDisplay';
 import { findZone } from '@/lib/zoneResolve';
 import { displayTableLabel } from '@/lib/tableLabels';
-import { LayoutGrid, Plus, PenLine, Map as MapIcon, Users, Layers, RefreshCw } from 'lucide-react';
+import { LayoutGrid, Plus, PenLine, Map as MapIcon, Users, Layers, RefreshCw, ChevronUp, X } from 'lucide-react';
 import Link from 'next/link';
 import { toast } from 'sonner';
 
@@ -137,6 +137,7 @@ export default function FloorMapClient() {
   const [zoneTabs, setZoneTabs] = useState(DEFAULT_ZONE_TABS);
   const [zoneCatalog, setZoneCatalog] = useState<ZoneData[]>([]);
   const [selectedTable, setSelectedTable] = useState<TableData | null>(null);
+  const [orderSheetOpen, setOrderSheetOpen] = useState(false);
   const [tables, setTables] = useState<TableData[]>([]);
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [tableOrders, setTableOrders] = useState<Record<string, OrderItem[]>>({});
@@ -919,7 +920,24 @@ export default function FloorMapClient() {
 
   const handleSelectTable = (table: TableData | null) => {
     setSelectedTable(table);
+    if (!table || window.innerWidth >= 1024) return;
+    if (editMode || table.status === 'occupied' || table.status === 'bill') {
+      setOrderSheetOpen(true);
+    }
   };
+
+  useEffect(() => {
+    if (!selectedTable) setOrderSheetOpen(false);
+  }, [selectedTable]);
+
+  useEffect(() => {
+    if (!orderSheetOpen) return;
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = previous;
+    };
+  }, [orderSheetOpen]);
 
   const forgetTables = (ids: string[]) => {
     if (ids.length === 0) return;
@@ -1034,6 +1052,62 @@ export default function FloorMapClient() {
     fetchTables();
   };
 
+  const renderOrderChrome = () => (
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="flex flex-shrink-0 items-center justify-between gap-2 border-b border-border px-4 py-3">
+        <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+          {editMode ? 'Edit table' : 'Check'}
+        </span>
+        {!editMode && (
+          <div className="flex items-center gap-2">
+            {selectedTable && (
+              <span className="text-xs text-muted-foreground">{currentItems.length} items</span>
+            )}
+            {selectedTable && (selectedTable.status === 'occupied' || selectedTable.status === 'bill') && (
+              <button
+                type="button"
+                onClick={handleAddMoreItems}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/15 px-2.5 text-xs font-semibold text-emerald-400 hover:bg-emerald-500/25"
+                title="Add more items to this order"
+              >
+                <Plus size={14} />
+                Add items
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        {editMode ? (
+          <EditTablePanel
+            table={selectedTable}
+            saving={editTableSaving}
+            zoneLabel={selectedTable ? (findZone(zoneCatalog, selectedTable.zone)?.label || selectedTable.zone) : undefined}
+            onRename={handleRenameTable}
+            onDelete={handleDeleteTable}
+            onChangeShape={handleChangeShape}
+            onChangeScale={handleChangeScale}
+          />
+        ) : (
+          <OrderPanel
+            table={selectedTable}
+            items={currentItems}
+            role={role}
+            onVoidItem={handleVoidItem}
+            onIncreaseItem={handleIncreaseItem}
+            onDecreaseItem={handleDecreaseItem}
+            onUpdateNote={handleUpdateItemNote}
+            onOpenSplit={() => setSplitOpen(true)}
+            onOpenTransfer={() => setTransferOpen(true)}
+            onOpenPayment={() => setPaymentOpen(true)}
+            onRequestManagerPin={handleRequestManagerPin}
+            onClearTable={handleClearTable}
+          />
+        )}
+      </div>
+    </div>
+  );
+
   return (
     <div className="min-h-screen bg-background flex flex-col">
       <TopNav onLockTerminal={handleLock} />
@@ -1054,7 +1128,7 @@ export default function FloorMapClient() {
         </div>
       )}
 
-      <div className="flex flex-col flex-1 max-w-screen-2xl mx-auto w-full px-3 md:px-4 lg:px-6 xl:px-8 py-3 md:py-4 gap-3 md:gap-4">
+      <div className="mx-auto flex w-full max-w-screen-2xl flex-1 flex-col gap-3 px-3 pb-24 pt-3 md:gap-4 md:px-4 md:py-4 lg:px-6 lg:pb-4 xl:px-8">
         {/* Quick Stats Bar */}
         <div className="flex items-center gap-2 md:gap-3 flex-wrap">
           <div className="flex items-center gap-1.5 px-2 py-1.5 rounded-lg bg-muted/30 border border-border">
@@ -1163,23 +1237,21 @@ export default function FloorMapClient() {
         {editMode ? (
           <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-amber-500/5 border border-amber-500/15">
             <PenLine size={12} className="text-amber-400 shrink-0" />
-            <span className="text-xs text-amber-400/90">
+            <span className="text-xs text-amber-700 dark:text-amber-300">
               Draw walls, rooms, bar, and stage on this zone · Drag tables into place · <strong className="text-amber-300">Save Layout</strong> stores the design
             </span>
           </div>
         ) : (
           <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-emerald-500/5 border border-emerald-500/15">
             <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse flex-shrink-0" />
-            <span className="text-xs text-emerald-400/80">
-              Tap a <strong className="text-emerald-400">green (free)</strong> table to open the menu · Tap an <strong className="text-rose-400">occupied</strong> table to view its order
+            <span className="text-xs text-emerald-800 dark:text-emerald-300">
+              Tap a <strong>green (free)</strong> table to open the menu · Tap an <strong>occupied</strong> table to view its order
             </span>
           </div>
         )}
 
-        {/* Main Content: Canvas + Order Panel — side by side on lg+, stacked on tablet */}
-        <div className="flex flex-col lg:flex-row gap-3 md:gap-4 flex-1 min-h-0" style={{ minHeight: '500px' }}>
-          {/* Floor Canvas */}
-          <div className="flex-1 glass-card rounded-2xl border border-border overflow-hidden flex flex-col" style={{ minHeight: '420px' }}>
+        <div className="flex min-h-0 flex-1 flex-col gap-3 md:gap-4 lg:min-h-[500px] lg:flex-row">
+          <div className="glass-card flex min-h-[58dvh] flex-1 flex-col overflow-hidden rounded-2xl border border-border lg:min-h-[420px]">
             <FloorCanvas
               tables={displayTables}
               selectedTableId={selectedTable?.id ?? null}
@@ -1197,61 +1269,65 @@ export default function FloorMapClient() {
             />
           </div>
 
-          {/* Order Panel — capped on tablet so Pay Now stays visible; stretches beside map on lg+ */}
-          <div className="w-full lg:w-72 xl:w-80 flex-shrink-0 glass-card rounded-2xl border border-border overflow-hidden flex flex-col min-h-0 h-[min(560px,58dvh)] max-h-[min(560px,58dvh)] lg:h-auto lg:max-h-none lg:self-stretch">
-            <div className="px-4 py-3 border-b border-border flex items-center justify-between flex-shrink-0">
-              <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                {editMode ? 'Edit Table' : 'Order Panel'}
-              </span>
-              {!editMode && (
-                <div className="flex items-center gap-2">
-                  {selectedTable && (
-                    <span className="text-xs text-muted-foreground">{currentItems.length} items</span>
-                  )}
-                  {selectedTable && (selectedTable.status === 'occupied' || selectedTable.status === 'bill') && (
-                    <button
-                      onClick={handleAddMoreItems}
-                      className="flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/25 transition-all text-[10px] font-semibold"
-                      title="Add more items to this order"
-                    >
-                      <Plus size={10} />
-                      Add Items
-                    </button>
-                  )}
-                </div>
-              )}
-            </div>
-            <div className="flex-1 min-h-0 overflow-hidden flex flex-col">
-              {editMode ? (
-                <EditTablePanel
-                  table={selectedTable}
-                  saving={editTableSaving}
-                  zoneLabel={selectedTable ? (findZone(zoneCatalog, selectedTable.zone)?.label || selectedTable.zone) : undefined}
-                  onRename={handleRenameTable}
-                  onDelete={handleDeleteTable}
-                  onChangeShape={handleChangeShape}
-                  onChangeScale={handleChangeScale}
-                />
-              ) : (
-                <OrderPanel
-                  table={selectedTable}
-                  items={currentItems}
-                  role={role}
-                  onVoidItem={handleVoidItem}
-                  onIncreaseItem={handleIncreaseItem}
-                  onDecreaseItem={handleDecreaseItem}
-                  onUpdateNote={handleUpdateItemNote}
-                  onOpenSplit={() => setSplitOpen(true)}
-                  onOpenTransfer={() => setTransferOpen(true)}
-                  onOpenPayment={() => setPaymentOpen(true)}
-                  onRequestManagerPin={handleRequestManagerPin}
-                  onClearTable={handleClearTable}
-                />
-              )}
-            </div>
+          <div className="glass-card hidden min-h-0 w-80 flex-shrink-0 flex-col overflow-hidden rounded-2xl border border-border lg:sticky lg:top-[4.5rem] lg:flex lg:h-[calc(100dvh-6.5rem)] xl:w-96">
+            {renderOrderChrome()}
           </div>
         </div>
       </div>
+
+      {!orderSheetOpen && (
+        <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] lg:hidden">
+          <button
+            type="button"
+            onClick={() => setOrderSheetOpen(true)}
+            className="pointer-events-auto flex w-full items-center gap-3 rounded-2xl border border-border bg-card px-4 py-3 text-left shadow-lg"
+          >
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-sm font-semibold text-foreground">
+                {editMode ? 'Edit table' : selectedTable ? selectedTable.label : 'Order'}
+              </span>
+              <span className="mt-0.5 block truncate text-xs text-muted-foreground">
+                {selectedTable
+                  ? `${currentItems.filter((item) => item.status !== 'Voided').length} items · $${currentTotal.toFixed(2)}`
+                  : 'Select a table to view its order'}
+              </span>
+            </span>
+            <span className="inline-flex h-9 items-center gap-1 rounded-lg bg-primary px-3 text-xs font-semibold text-primary-foreground">
+              Open
+              <ChevronUp size={14} />
+            </span>
+          </button>
+        </div>
+      )}
+
+      {orderSheetOpen && (
+        <div className="fixed inset-x-0 bottom-0 top-14 z-30 flex flex-col justify-end lg:hidden">
+          <button
+            type="button"
+            className="absolute inset-0 bg-black/45"
+            aria-label="Close order"
+            onClick={() => setOrderSheetOpen(false)}
+          />
+          <div className="relative flex h-[min(92%,44rem)] max-h-full min-h-0 flex-col overflow-hidden rounded-t-2xl border border-border bg-card shadow-2xl">
+            <div className="flex items-center justify-between border-b border-border px-4 py-2">
+              <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                {editMode ? 'Edit table' : 'Order'}
+              </span>
+              <button
+                type="button"
+                onClick={() => setOrderSheetOpen(false)}
+                className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground"
+                aria-label="Close order panel"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <div className="min-h-0 flex-1 overflow-hidden">
+              {renderOrderChrome()}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Menu Overlay */}
       {menuTable && (

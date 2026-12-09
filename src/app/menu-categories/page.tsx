@@ -213,7 +213,7 @@ export default function MenuCategoriesPage() {
             <button
               onClick={openCreate}
               className="flex items-center gap-1.5 px-3 md:px-4 py-2 rounded-xl text-xs md:text-sm font-semibold transition-all"
-              style={{ background: 'rgba(168,85,247,0.15)', border: '1px solid rgba(168,85,247,0.35)', color: '#c084fc' }}
+              style={{ background: 'rgba(168,85,247,0.15)', border: '1px solid rgba(168,85,247,0.35)', color: 'var(--tone-purple)' }}
             >
               <Plus size={14} />
               Add Category
@@ -223,14 +223,14 @@ export default function MenuCategoriesPage() {
 
         <div className="grid grid-cols-3 gap-3">
           {[
-            { label: 'Total', value: stats.total, icon: <Layers size={16} />, color: '#a855f7' },
-            { label: 'Active', value: stats.active, icon: <Eye size={16} />, color: '#10b981' },
-            { label: 'Inactive', value: stats.inactive, icon: <EyeOff size={16} />, color: '#64748b' },
+            { label: 'Total', value: stats.total, icon: <Layers size={16} />, color: 'var(--tone-violet)' },
+            { label: 'Active', value: stats.active, icon: <Eye size={16} />, color: 'var(--status-available)' },
+            { label: 'Inactive', value: stats.inactive, icon: <EyeOff size={16} />, color: 'var(--muted-foreground)' },
           ].map((stat) => (
             <div
               key={stat.label}
               className="rounded-2xl p-4 glass-card border"
-              style={{ borderColor: `${stat.color}25` }}
+              style={{ borderColor: `color-mix(in srgb, ${stat.color} 28%, var(--border))` }}
             >
               <div className="flex items-center gap-2 mb-2" style={{ color: stat.color }}>
                 {stat.icon}

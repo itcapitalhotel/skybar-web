@@ -508,7 +508,7 @@ function RevenueTooltip({
   return (
     <div
       className="rounded-xl px-3.5 py-3 text-xs shadow-2xl min-w-[140px]"
-      style={{ background: 'rgba(10,18,35,0.96)', border: '1px solid rgba(6,182,212,0.25)' }}
+      style={{ background: 'var(--card)', border: '1px solid rgba(6,182,212,0.25)' }}
     >
       <p className="text-foreground mb-2 font-semibold tracking-wide">{row?.fullLabel || row?.label || ''}</p>
       <div className="space-y-1">
@@ -538,7 +538,7 @@ function MoneyTooltip({
 }) {
   if (!active || !payload?.length) return null;
   return (
-    <div className="rounded-xl px-3 py-2.5 text-xs shadow-2xl" style={{ background: 'rgba(10,18,35,0.95)', border: '1px solid rgba(100,116,139,0.2)' }}>
+    <div className="rounded-xl px-3 py-2.5 text-xs shadow-2xl" style={{ background: 'var(--card)', border: '1px solid rgba(100,116,139,0.2)' }}>
       <p className="text-foreground mb-1 font-semibold">{label}</p>
       {payload.map((p, i) => (
         <p key={i} style={{ color: p.color }} className="font-medium">
@@ -563,7 +563,7 @@ function ZoneHourlyTooltip({
   if (!active || !payload?.length) return null;
   const full = payload[0]?.payload?.fullLabel || label;
   return (
-    <div className="rounded-xl border border-border px-3 py-2.5 text-xs shadow-xl" style={{ background: 'rgba(10,18,35,0.96)' }}>
+    <div className="rounded-xl border border-border px-3 py-2.5 text-xs shadow-xl" style={{ background: 'var(--card)' }}>
       <p className="mb-1.5 font-semibold text-foreground">{full}</p>
       {payload.map((p) => (
         <div key={p.name} className="flex items-center gap-2">
@@ -968,7 +968,7 @@ export default function AnalyticsPage() {
         </div>
 
         {/* Revenue Chart */}
-        <div className="rounded-2xl p-5" style={{ background: 'rgba(15,23,42,0.8)', border: '1px solid rgba(6,182,212,0.15)' }}>
+        <div className="rounded-2xl p-5" style={{ background: 'var(--card)', border: '1px solid rgba(6,182,212,0.15)' }}>
           <div className="flex flex-col gap-4 mb-5">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
@@ -1023,7 +1023,7 @@ export default function AnalyticsPage() {
                 <CartesianGrid strokeDasharray="3 3" stroke="rgba(100,116,139,0.14)" vertical={false} />
                 <XAxis
                   dataKey="label"
-                  tick={{ fill: '#94a3b8', fontSize: 10, fontWeight: 500 }}
+                  tick={{ fill: 'var(--muted-foreground)', fontSize: 10, fontWeight: 500 }}
                   axisLine={false}
                   tickLine={false}
                   interval={axisTickInterval(chartData.length)}
@@ -1032,7 +1032,7 @@ export default function AnalyticsPage() {
                   tickMargin={8}
                 />
                 <YAxis
-                  tick={{ fill: '#94a3b8', fontSize: 11 }}
+                  tick={{ fill: 'var(--muted-foreground)', fontSize: 11 }}
                   axisLine={false}
                   tickLine={false}
                   width={52}
@@ -1062,7 +1062,7 @@ export default function AnalyticsPage() {
         <div className="grid grid-cols-1 lg:grid-cols-5 gap-5">
           <div
             className="lg:col-span-2 rounded-2xl p-5"
-            style={{ background: 'rgba(15,23,42,0.8)', border: '1px solid rgba(245,158,11,0.15)' }}
+            style={{ background: 'var(--card)', border: '1px solid rgba(245,158,11,0.15)' }}
           >
             <div className="flex items-center gap-2 mb-4">
               <MapPin size={15} style={{ color: '#f59e0b' }} />
@@ -1131,7 +1131,7 @@ export default function AnalyticsPage() {
 
           <div
             className="lg:col-span-3 rounded-2xl p-5"
-            style={{ background: 'rgba(15,23,42,0.8)', border: '1px solid rgba(6,182,212,0.15)' }}
+            style={{ background: 'var(--card)', border: '1px solid rgba(6,182,212,0.15)' }}
           >
             <div className="flex flex-col gap-3 mb-4">
               <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
@@ -1226,7 +1226,7 @@ export default function AnalyticsPage() {
                     <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.06)" vertical={false} />
                     <XAxis
                       dataKey="label"
-                      tick={{ fill: '#94a3b8', fontSize: 10, fontWeight: 500 }}
+                      tick={{ fill: 'var(--muted-foreground)', fontSize: 10, fontWeight: 500 }}
                       axisLine={false}
                       tickLine={false}
                       interval={axisTickInterval(zoneChartData.length)}
@@ -1282,7 +1282,7 @@ export default function AnalyticsPage() {
                   <CartesianGrid strokeDasharray="3 3" stroke="rgba(100,116,139,0.14)" vertical={false} />
                   <XAxis
                     dataKey="label"
-                    tick={{ fill: '#94a3b8', fontSize: 10, fontWeight: 500 }}
+                    tick={{ fill: 'var(--muted-foreground)', fontSize: 10, fontWeight: 500 }}
                     axisLine={false}
                     tickLine={false}
                     interval={axisTickInterval(zoneChartData.length)}
@@ -1291,7 +1291,7 @@ export default function AnalyticsPage() {
                     tickMargin={8}
                   />
                   <YAxis
-                    tick={{ fill: '#94a3b8', fontSize: 10 }}
+                    tick={{ fill: 'var(--muted-foreground)', fontSize: 10 }}
                     axisLine={false}
                     tickLine={false}
                     width={42}
@@ -1307,7 +1307,7 @@ export default function AnalyticsPage() {
 
         {/* Top Items + Payment Methods + Table Turnover */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-          <div className="rounded-2xl p-5" style={{ background: 'rgba(15,23,42,0.8)', border: '1px solid rgba(16,185,129,0.15)' }}>
+          <div className="rounded-2xl p-5" style={{ background: 'var(--card)', border: '1px solid rgba(16,185,129,0.15)' }}>
             <div className="flex items-center gap-2 mb-4">
               <Award size={15} style={{ color: '#10b981' }} />
               <h2 className="text-sm font-bold text-foreground">Top Items Sold</h2>
@@ -1347,7 +1347,7 @@ export default function AnalyticsPage() {
             </div>
           </div>
 
-          <div className="rounded-2xl p-5" style={{ background: 'rgba(15,23,42,0.8)', border: '1px solid rgba(6,182,212,0.15)' }}>
+          <div className="rounded-2xl p-5" style={{ background: 'var(--card)', border: '1px solid rgba(6,182,212,0.15)' }}>
             <div className="flex items-center gap-2 mb-4">
               <CreditCard size={15} style={{ color: '#06b6d4' }} />
               <div>
@@ -1377,7 +1377,7 @@ export default function AnalyticsPage() {
                     <Tooltip
                       formatter={(value: number) => [money(Number(value)), '']}
                       contentStyle={{
-                        background: 'rgba(15,23,42,0.95)',
+                        background: 'var(--card)',
                         border: '1px solid rgba(100,116,139,0.2)',
                         borderRadius: 8,
                         fontSize: 12,
@@ -1407,7 +1407,7 @@ export default function AnalyticsPage() {
             )}
           </div>
 
-          <div className="rounded-2xl p-5" style={{ background: 'rgba(15,23,42,0.8)', border: '1px solid rgba(168,85,247,0.15)' }}>
+          <div className="rounded-2xl p-5" style={{ background: 'var(--card)', border: '1px solid rgba(168,85,247,0.15)' }}>
             <div className="flex items-center gap-2 mb-4">
               <Repeat size={15} style={{ color: '#a855f7' }} />
               <h2 className="text-sm font-bold text-foreground">Table Turnover Rate</h2>
@@ -1449,7 +1449,7 @@ export default function AnalyticsPage() {
         </div>
 
         {/* Staff Performance */}
-        <div className="rounded-2xl p-5" style={{ background: 'rgba(15,23,42,0.8)', border: '1px solid rgba(245,158,11,0.15)' }}>
+        <div className="rounded-2xl p-5" style={{ background: 'var(--card)', border: '1px solid rgba(245,158,11,0.15)' }}>
           <div className="flex items-center gap-2 mb-4">
             <Users size={15} style={{ color: '#f59e0b' }} />
             <h2 className="text-sm font-bold text-foreground">Staff Performance</h2>
@@ -1514,7 +1514,7 @@ export default function AnalyticsPage() {
                 <BarChart data={staffPerf} layout="vertical" barSize={14}>
                   <CartesianGrid strokeDasharray="3 3" stroke="rgba(100,116,139,0.1)" horizontal={false} />
                   <XAxis type="number" tick={{ fill: '#64748b', fontSize: 10 }} axisLine={false} tickLine={false} tickFormatter={formatMoneyTick} />
-                  <YAxis type="category" dataKey="name" tick={{ fill: '#94a3b8', fontSize: 10 }} axisLine={false} tickLine={false} width={80} />
+                  <YAxis type="category" dataKey="name" tick={{ fill: 'var(--muted-foreground)', fontSize: 10 }} axisLine={false} tickLine={false} width={80} />
                   <Tooltip content={<MoneyTooltip />} />
                   <Bar dataKey="revenue" name="revenue" radius={[0, 4, 4, 0]}>
                     {staffPerf.map((s, i) => (

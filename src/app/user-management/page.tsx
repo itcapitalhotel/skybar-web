@@ -203,7 +203,7 @@ export default function UserManagementPage() {
       )}
 
       {/* Header */}
-      <div style={{ background: 'rgba(15,23,42,0.95)', borderBottom: '1px solid rgba(100,116,139,0.15)', backdropFilter: 'blur(20px)' }} className="sticky top-0 z-30">
+      <div style={{ background: 'var(--card)', borderBottom: '1px solid rgba(100,116,139,0.15)', backdropFilter: 'blur(20px)' }} className="sticky top-0 z-30">
         <div className="max-w-screen-xl mx-auto px-3 md:px-6 py-3 md:py-4 flex items-center gap-3 md:gap-4">
           <Link href="/" className="flex items-center gap-2 text-muted-foreground hover:text-foreground transition-colors flex-shrink-0">
             <ArrowLeft size={16} />
@@ -236,13 +236,13 @@ export default function UserManagementPage() {
         {/* Stats Row */}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-2 md:gap-3">
           {[
-            { label: 'Total Staff', value: stats.total, color: '#a855f7', icon: '👥' },
-            { label: 'On Shift',    value: stats.onShift, color: '#06b6d4', icon: '⚡' },
-            { label: 'Active',      value: stats.active,  color: '#10b981', icon: '✅' },
-            { label: 'Inactive',    value: stats.inactive, color: '#64748b', icon: '💤' },
+            { label: 'Total Staff', value: stats.total, color: 'var(--tone-violet)', icon: '👥' },
+            { label: 'On Shift',    value: stats.onShift, color: 'var(--tone-cyan)', icon: '⚡' },
+            { label: 'Active',      value: stats.active,  color: 'var(--status-available)', icon: '✅' },
+            { label: 'Inactive',    value: stats.inactive, color: 'var(--muted-foreground)', icon: '💤' },
           ].map(s => (
-            <div key={s.label} className="rounded-2xl p-3 md:p-4 flex items-center gap-2 md:gap-3" style={{ background: 'rgba(30,41,59,0.6)', border: '1px solid rgba(100,116,139,0.15)' }}>
-              <div className="w-8 md:w-10 h-8 md:h-10 rounded-xl flex items-center justify-center text-base md:text-lg flex-shrink-0" style={{ background: `${s.color}18`, border: `1px solid ${s.color}30` }}>
+            <div key={s.label} className="rounded-2xl p-3 md:p-4 flex items-center gap-2 md:gap-3" style={{ background: 'var(--card)', border: '1px solid var(--border)' }}>
+              <div className="w-8 md:w-10 h-8 md:h-10 rounded-xl flex items-center justify-center text-base md:text-lg flex-shrink-0" style={{ background: `color-mix(in srgb, ${s.color} 14%, transparent)`, border: `1px solid color-mix(in srgb, ${s.color} 32%, transparent)` }}>
                 {s.icon}
               </div>
               <div>
@@ -255,7 +255,7 @@ export default function UserManagementPage() {
 
         {/* Filters */}
         <div className="flex items-center gap-2 md:gap-3 flex-wrap">
-          <div className="flex items-center gap-2 px-3 py-2 rounded-xl flex-1 min-w-36 md:min-w-48" style={{ background: 'rgba(30,41,59,0.6)', border: '1px solid rgba(100,116,139,0.2)' }}>
+          <div className="flex items-center gap-2 px-3 py-2 rounded-xl flex-1 min-w-36 md:min-w-48" style={{ background: 'var(--input)', border: '1px solid var(--border)' }}>
             <Search size={14} className="text-muted-foreground flex-shrink-0" />
             <input
               type="text"
@@ -283,8 +283,8 @@ export default function UserManagementPage() {
         </div>
 
         {/* Users Table — scrollable on tablet */}
-        <div className="rounded-2xl overflow-hidden" style={{ background: 'rgba(15,23,42,0.8)', border: '1px solid rgba(100,116,139,0.15)' }}>
-          <div className="px-4 md:px-5 py-3 border-b" style={{ borderColor: 'rgba(100,116,139,0.12)', background: 'rgba(30,41,59,0.4)' }}>
+        <div className="rounded-2xl overflow-hidden" style={{ background: 'var(--card)', border: '1px solid rgba(100,116,139,0.15)' }}>
+          <div className="px-4 md:px-5 py-3 border-b" style={{ borderColor: 'rgba(100,116,139,0.12)', background: 'var(--muted)' }}>
             <div className="grid grid-cols-10 md:grid-cols-12 gap-3 md:gap-4 text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
               <div className="col-span-4">Staff Member</div>
               <div className="col-span-2">Role</div>
@@ -387,7 +387,7 @@ export default function UserManagementPage() {
             {/* Form */}
             <div className="flex-1 overflow-y-auto px-6 py-5 space-y-5">
               {/* Avatar Preview */}
-              <div className="flex items-center gap-4 p-4 rounded-2xl" style={{ background: 'rgba(30,41,59,0.5)', border: '1px solid rgba(100,116,139,0.15)' }}>
+              <div className="flex items-center gap-4 p-4 rounded-2xl" style={{ background: 'var(--muted)', border: '1px solid var(--border)' }}>
                 <div className="w-14 h-14 rounded-2xl flex items-center justify-center text-lg font-bold"
                   style={{ background: ROLE_CONFIG[form.role].bg, border: `2px solid ${ROLE_CONFIG[form.role].border}`, color: ROLE_CONFIG[form.role].color }}>
                   {form.name ? form.name.split(' ').map(n => n[0]).join('').toUpperCase().slice(0, 2) : '??'}
@@ -411,7 +411,7 @@ export default function UserManagementPage() {
                   onChange={e => setForm(f => ({ ...f, name: e.target.value }))}
                   placeholder="e.g. Alex Miller"
                   className="w-full px-4 py-3 rounded-xl text-sm text-foreground placeholder:text-muted-foreground outline-none transition-all"
-                  style={{ background: 'rgba(30,41,59,0.6)', border: '1px solid rgba(100,116,139,0.2)' }}
+                  style={{ background: 'var(--input)', border: '1px solid var(--border)' }}
                 />
               </div>
 
@@ -424,7 +424,7 @@ export default function UserManagementPage() {
                   onChange={e => setForm(f => ({ ...f, email: e.target.value }))}
                   placeholder="staff@skybar.com"
                   className="w-full px-4 py-3 rounded-xl text-sm text-foreground placeholder:text-muted-foreground outline-none transition-all"
-                  style={{ background: 'rgba(30,41,59,0.6)', border: '1px solid rgba(100,116,139,0.2)' }}
+                  style={{ background: 'var(--input)', border: '1px solid var(--border)' }}
                 />
               </div>
 
@@ -441,7 +441,7 @@ export default function UserManagementPage() {
                         className="flex items-center gap-2 px-3 py-3 rounded-xl text-sm font-semibold transition-all text-left"
                         style={form.role === r
                           ? { background: cfg.bg, border: `1.5px solid ${cfg.border}`, color: cfg.color }
-                          : { background: 'rgba(30,41,59,0.4)', border: '1px solid rgba(100,116,139,0.15)', color: '#64748b' }
+                          : { background: 'var(--muted)', border: '1px solid rgba(100,116,139,0.15)', color: '#64748b' }
                         }
                       >
                         <span>{cfg.icon}</span>
@@ -461,7 +461,7 @@ export default function UserManagementPage() {
                   onChange={e => setForm(f => ({ ...f, terminalId: e.target.value }))}
                   placeholder="e.g. POS-05"
                   className="w-full px-4 py-3 rounded-xl text-sm text-foreground placeholder:text-muted-foreground outline-none transition-all font-mono"
-                  style={{ background: 'rgba(30,41,59,0.6)', border: '1px solid rgba(100,116,139,0.2)' }}
+                  style={{ background: 'var(--input)', border: '1px solid var(--border)' }}
                 />
               </div>
 
@@ -479,7 +479,7 @@ export default function UserManagementPage() {
                     maxLength={6}
                     placeholder={editingUser ? 'Leave blank to keep the current PIN' : '4 to 6 digit PIN'}
                     className="w-full px-4 py-3 pr-10 rounded-xl text-sm text-foreground placeholder:text-muted-foreground outline-none transition-all"
-                    style={{ background: 'rgba(30,41,59,0.6)', border: '1px solid rgba(100,116,139,0.2)' }}
+                    style={{ background: 'var(--input)', border: '1px solid var(--border)' }}
                   />
                   <button
                     type="button"
@@ -500,7 +500,7 @@ export default function UserManagementPage() {
               <button
                 onClick={() => setDrawerOpen(false)}
                 className="flex-1 py-3 rounded-xl text-sm font-semibold text-muted-foreground hover:text-foreground transition-all"
-                style={{ background: 'rgba(30,41,59,0.5)', border: '1px solid rgba(100,116,139,0.2)' }}
+                style={{ background: 'var(--muted)', border: '1px solid var(--border)' }}
               >
                 Cancel
               </button>
@@ -528,7 +528,7 @@ export default function UserManagementPage() {
             <h3 className="text-base font-bold text-foreground mb-2">Remove Staff Member?</h3>
             <p className="text-sm text-muted-foreground mb-5">This action cannot be undone. The user will lose all access.</p>
             <div className="flex gap-3">
-              <button onClick={() => setDeleteConfirm(null)} className="flex-1 py-2.5 rounded-xl text-sm font-semibold text-muted-foreground" style={{ background: 'rgba(30,41,59,0.5)', border: '1px solid rgba(100,116,139,0.2)' }}>
+              <button onClick={() => setDeleteConfirm(null)} className="flex-1 py-2.5 rounded-xl text-sm font-semibold text-muted-foreground" style={{ background: 'var(--muted)', border: '1px solid var(--border)' }}>
                 Cancel
               </button>
               <button onClick={() => handleDelete(deleteConfirm)} className="flex-1 py-2.5 rounded-xl text-sm font-bold" style={{ background: 'rgba(244,63,94,0.15)', border: '1px solid rgba(244,63,94,0.35)', color: '#f43f5e' }}>

@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import AppLogo from '@/components/ui/AppLogo';
+import { ThemeToggle } from '@/components/ThemeProvider';
 import { ShieldCheck, Coffee, CreditCard, LayoutGrid, ClipboardList, Wallet, ConciergeBell, ChevronRight, User, Lock } from 'lucide-react';
 import PinPad from '@/components/PinPad';
 import { staffApi } from '@/lib/api/client';
@@ -152,6 +153,9 @@ export default function LoginPage() {
 
   return (
     <div className="min-h-[100dvh] bg-background flex flex-col items-center justify-start sm:justify-center p-4 py-8 relative overflow-x-hidden overflow-y-auto">
+      <div className="absolute right-4 top-4 z-20">
+        <ThemeToggle />
+      </div>
       <div className="absolute inset-0 pointer-events-none">
         <div className="absolute top-0 left-1/4 w-96 h-96 bg-cyan-500/5 rounded-full blur-3xl" />
         <div className="absolute bottom-0 right-1/4 w-96 h-96 bg-purple-500/5 rounded-full blur-3xl" />
