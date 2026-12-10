@@ -458,14 +458,29 @@ function ZonePage({
   const onOpenRef = useRef(onOpenMenu);
   onOpenRef.current = onOpenMenu;
 
-  const canvasW = Math.max(zone.canvasWidth, ...tables.map(t => {
+  const contentW = Math.max(zone.canvasWidth, ...tables.map(t => {
     const pos = positions[t.id] ?? { x: t.x, y: t.y };
     return pos.x + getTableDimensions(t.shape, t.scale).w + 200;
-  }), ...layoutObjects.map((s) => s.x + s.w + 80), 1200) + extra.x;
-  const canvasH = Math.max(zone.canvasHeight, ...tables.map(t => {
+  }), ...layoutObjects.map((s) => s.x + s.w + 80), 0) + extra.x;
+  const contentH = Math.max(zone.canvasHeight, ...tables.map(t => {
     const pos = positions[t.id] ?? { x: t.x, y: t.y };
     return pos.y + getTableDimensions(t.shape, t.scale).h + 200;
-  }), ...layoutObjects.map((s) => s.y + s.h + 80), 700) + extra.y;
+  }), ...layoutObjects.map((s) => s.y + s.h + 80), 0) + extra.y;
+  const [viewport, setViewport] = useState({ w: 0, h: 0 });
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const measure = () => setViewport({ w: el.clientWidth, h: el.clientHeight });
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  // Cover the whole visible panel, even when the saved layout is smaller.
+  const canvasW = Math.max(contentW, viewport.w > 0 ? viewport.w / Math.max(zoom, 0.01) : 0);
+  const canvasH = Math.max(contentH, viewport.h > 0 ? viewport.h / Math.max(zoom, 0.01) : 0);
 
   const handlePointerDown = useCallback((e: React.PointerEvent, tableId: string) => {
     if (!editModeRef.current) return;
@@ -593,11 +608,15 @@ function ZonePage({
   const fitToView = useCallback(() => {
     const scroller = scrollRef.current;
     if (!scroller || canvasW <= 0 || canvasH <= 0) return;
-    const next = clampZoom(Math.min(scroller.clientWidth / canvasW, scroller.clientHeight / canvasH, 1));
+    const next = clampZoom(Math.min(
+      scroller.clientWidth / Math.max(contentW, 1),
+      scroller.clientHeight / Math.max(contentH, 1),
+      1,
+    ));
     zoomAnchorRef.current = null;
     onZoomChange(next);
     scroller.scrollTo({ left: 0, top: 0 });
-  }, [canvasW, canvasH, onZoomChange]);
+  }, [contentW, contentH, onZoomChange]);
 
   useEffect(() => {
     fitRef.current = fitToView;
@@ -674,7 +693,7 @@ function ZonePage({
   const gridColor = `rgba(${zone.id === 'vip' ? '245,158,11' : zone.id === 'bar' ? '6,182,212' : zone.id === 'terrace' ? '16,185,129' : '168,85,247'},0.05)`;
 
   return (
-    <div className="flex flex-col h-full">
+    <div className="flex h-full min-h-0 w-full flex-1 flex-col">
       {/* Zone header bar */}
       <div
         style={{
@@ -718,7 +737,7 @@ function ZonePage({
 
       {/* Blueprint canvas */}
       <div
-        className="flex-1 overflow-auto"
+        className="min-h-0 flex-1 overflow-auto"
         style={{
           position: 'relative',
           // Lock scroll while a table is being dragged (iPad Safari otherwise pans the page)
@@ -1007,7 +1026,7 @@ export default function FloorCanvas({
   });
 
   return (
-    <div className="flex-1 flex flex-col overflow-hidden">
+    <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden">
       {/* Zone page tabs (only when "all" is selected) */}
       {zoneFilter === 'all' && (
         <div style={{

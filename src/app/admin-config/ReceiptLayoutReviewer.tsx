@@ -24,7 +24,7 @@ type TicketKind = 'bill' | 'invoice' | 'kitchen' | 'cancel' | 'change-table' | '
 const TICKETS: { id: TicketKind; label: string; hint: string }[] = [
   { id: 'bill', label: 'Bill check', hint: 'Unpaid guest check with name, room, and signature' },
   { id: 'invoice', label: 'Paid receipt', hint: 'Commercial invoice after payment' },
-  { id: 'kitchen', label: 'Kitchen', hint: 'New items sent to the kitchen or bar' },
+  { id: 'kitchen', label: 'Kitchen', hint: 'Food on the Kitchen printer prints two slips. Drinks, Lounge Area, and Sky Area print one slip.' },
   { id: 'cancel', label: 'Item cancel', hint: 'Void ticket for the kitchen' },
   { id: 'change-table', label: 'Change table', hint: 'From table to table only — no items' },
   { id: 'change-food', label: 'Change food', hint: 'Selected items moved to another table' },
@@ -32,10 +32,20 @@ const TICKETS: { id: TicketKind; label: string; hint: string }[] = [
 
 const NOW = '2026-11-30 13:40  Service';
 
+const FOOD_LINES = [
+  { qty: 1, name: 'Grilled Sea Bass', khmer: 'ត្រីអាំង', size: 'Regular', note: 'No chili' },
+  { qty: 2, name: 'Truffle Fries', note: 'No salt' },
+];
+
+const DRINK_LINES = [
+  { qty: 2, name: 'Signature Sunset', khmer: 'ស៊ីហ្គណេច័រ', size: 'Single' },
+];
+
 function KitchenSlip({
   paperWidth,
   banner,
   bannerKhmer,
+  role,
   station,
   lines,
   tableLine,
@@ -45,6 +55,7 @@ function KitchenSlip({
   paperWidth: ReceiptPaperWidth;
   banner?: string;
   bannerKhmer?: string;
+  role?: { english: string; khmer: string };
   station?: string;
   lines?: { qty: number; name: string; khmer?: string; size?: string; note?: string; reason?: string }[];
   tableLine?: string;
@@ -59,6 +70,12 @@ function KitchenSlip({
         style={{ width: widthPx, maxWidth: '100%' }}
       >
         <div className="px-3 py-4 space-y-2">
+          {role ? (
+            <div className="text-center text-black pb-1">
+              <p className="font-black text-2xl tracking-wide leading-none">{role.english}</p>
+              <p className="mt-1 text-[13px] leading-tight">{role.khmer}</p>
+            </div>
+          ) : null}
           {banner === 'ITEM CANCEL' ? (
             <p className="text-center font-bold tracking-wide bg-black text-white py-2 text-lg leading-tight">
               ITEM
@@ -250,15 +267,45 @@ export function ReceiptLayoutReviewer({
           />
         ) : null}
         {ticket === 'kitchen' ? (
-          <KitchenSlip
-            paperWidth={paperWidth}
-            station="COCKTAILS"
-            tableLine="Table  T3  MOON AREA"
-            lines={[
-              { qty: 2, name: 'Signature Sunset', khmer: 'ស៊ីហ្គណេច័រ', size: 'Single' },
-              { qty: 1, name: 'Truffle Fries', note: 'No salt' },
-            ]}
-          />
+          <div className="space-y-8">
+            <div className="space-y-3">
+              <p className="text-center text-xs font-semibold text-foreground">Food / Kitchen — two slips, same ticket</p>
+              <div className="flex flex-col items-center justify-center gap-6 xl:flex-row xl:items-start">
+                <div className="space-y-2">
+                  <p className="text-center text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Service</p>
+                  <KitchenSlip
+                    paperWidth={paperWidth}
+                    role={{ english: 'SERVICE', khmer: 'សេវាកម្ម' }}
+                    station="FOOD"
+                    tableLine="Table  T3  MOON AREA"
+                    lines={FOOD_LINES}
+                  />
+                </div>
+                <div className="space-y-2">
+                  <p className="text-center text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Chef</p>
+                  <KitchenSlip
+                    paperWidth={paperWidth}
+                    role={{ english: 'CHEF', khmer: 'ចុងភៅ' }}
+                    station="FOOD"
+                    tableLine="Table  T3  MOON AREA"
+                    lines={FOOD_LINES}
+                  />
+                </div>
+              </div>
+            </div>
+            <div className="space-y-2">
+              <p className="text-center text-xs font-semibold text-foreground">Drink — one slip, no role header</p>
+              <KitchenSlip
+                paperWidth={paperWidth}
+                station="COCKTAILS"
+                tableLine="Table  T3  MOON AREA"
+                lines={DRINK_LINES}
+              />
+            </div>
+            <p className="text-center text-[11px] text-muted-foreground">
+              Lounge Area and Sky Area also print one slip, with no SERVICE or CHEF header.
+            </p>
+          </div>
         ) : null}
         {ticket === 'cancel' ? (
           <KitchenSlip

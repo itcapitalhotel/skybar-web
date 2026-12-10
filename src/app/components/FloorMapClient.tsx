@@ -1109,7 +1109,7 @@ export default function FloorMapClient() {
   );
 
   return (
-    <div className="min-h-screen bg-background flex flex-col">
+    <div className="flex h-dvh min-h-0 flex-col overflow-hidden bg-background">
       <TopNav onLockTerminal={handleLock} />
 
       {/* Lock Overlay */}
@@ -1128,7 +1128,7 @@ export default function FloorMapClient() {
         </div>
       )}
 
-      <div className="mx-auto flex w-full max-w-screen-2xl flex-1 flex-col gap-3 px-3 pb-24 pt-3 md:gap-4 md:px-4 md:py-4 lg:px-6 lg:pb-4 xl:px-8">
+      <div className="mx-auto flex min-h-0 w-full max-w-screen-2xl flex-1 flex-col gap-3 overflow-hidden px-3 pb-24 pt-3 md:gap-4 md:px-4 md:pt-4 lg:px-6 lg:pb-4 xl:px-8">
         {/* Quick Stats Bar */}
         <div className="flex items-center gap-2 md:gap-3 flex-wrap">
           <div className="flex items-center gap-1.5 px-2 py-1.5 rounded-lg bg-muted/30 border border-border">
@@ -1250,8 +1250,8 @@ export default function FloorMapClient() {
           </div>
         )}
 
-        <div className="flex min-h-0 flex-1 flex-col gap-3 md:gap-4 lg:min-h-[500px] lg:flex-row">
-          <div className="glass-card flex min-h-[58dvh] flex-1 flex-col overflow-hidden rounded-2xl border border-border lg:min-h-[420px]">
+        <div className="flex min-h-0 flex-1 flex-col gap-3 md:gap-4 lg:flex-row">
+          <div className="glass-card flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-border">
             <FloorCanvas
               tables={displayTables}
               selectedTableId={selectedTable?.id ?? null}
@@ -1269,7 +1269,7 @@ export default function FloorMapClient() {
             />
           </div>
 
-          <div className="glass-card hidden min-h-0 w-80 flex-shrink-0 flex-col overflow-hidden rounded-2xl border border-border lg:sticky lg:top-[4.5rem] lg:flex lg:h-[calc(100dvh-6.5rem)] xl:w-96">
+          <div className="glass-card hidden min-h-0 w-80 flex-shrink-0 flex-col self-stretch overflow-hidden rounded-2xl border border-border lg:flex xl:w-96">
             {renderOrderChrome()}
           </div>
         </div>
