@@ -616,7 +616,7 @@ function ZonePage({
     zoomAnchorRef.current = null;
     onZoomChange(next);
     scroller.scrollTo({ left: 0, top: 0 });
-  }, [contentW, contentH, onZoomChange]);
+  }, [canvasW, canvasH, contentW, contentH, onZoomChange]);
 
   useEffect(() => {
     fitRef.current = fitToView;

@@ -20,6 +20,7 @@ const GuestInfoModal = dynamic(() => import('./GuestInfoModal'));
 import { TableData, OrderItem, TableShape, ZoneLayoutObject, ZoneMeta } from './floorData';
 import { tablesApi, ordersApi, zonesApi, bookingsApi, menuApi } from '@/lib/api/client';
 import { applyVenueRates, loadVenueRates, DEFAULT_VENUE_RATES } from '@/lib/venueRates';
+import { clearBillDiscount } from '@/lib/billDiscountDraft';
 import { getWsBaseUrl } from '@/lib/api/config';
 import type { TableData as ApiTableData, ZoneData, Booking } from '@/lib/api/types';
 import { applyBookingStatus, localDateString } from '@/lib/bookingTableStatus';
@@ -152,6 +153,7 @@ export default function FloorMapClient() {
   const [managerPinAction, setManagerPinAction] = useState('');
   const [managerPinCallback, setManagerPinCallback] = useState<(() => void) | null>(null);
   const [paymentOpen, setPaymentOpen] = useState(false);
+  const [billCheckOpen, setBillCheckOpen] = useState(false);
   const [splitOpen, setSplitOpen] = useState(false);
   const [transferOpen, setTransferOpen] = useState(false);
   const [menuTable, setMenuTable] = useState<TableData | null>(null);
@@ -655,6 +657,7 @@ export default function FloorMapClient() {
       toast.error('Failed to clear table order');
       return;
     }
+    clearBillDiscount(tableId);
     setTableOrders(prev => ({ ...prev, [tableId]: [] }));
     setTables(prev => prev.map(t =>
       t.id === tableId
@@ -1038,6 +1041,7 @@ export default function FloorMapClient() {
 
   const handlePaymentComplete = async () => {
     const paidId = selectedTable?.id;
+    if (paidId) clearBillDiscount(paidId);
     setPaymentOpen(false);
     setSelectedTable(null);
     const listed = await fetchTables();
@@ -1099,7 +1103,8 @@ export default function FloorMapClient() {
             onUpdateNote={handleUpdateItemNote}
             onOpenSplit={() => setSplitOpen(true)}
             onOpenTransfer={() => setTransferOpen(true)}
-            onOpenPayment={() => setPaymentOpen(true)}
+            onOpenPayment={() => { setBillCheckOpen(false); setPaymentOpen(true); }}
+            onOpenBillCheck={() => { setPaymentOpen(false); setBillCheckOpen(true); }}
             onRequestManagerPin={handleRequestManagerPin}
             onClearTable={handleClearTable}
           />
@@ -1376,11 +1381,16 @@ export default function FloorMapClient() {
       )}
       {selectedTable && (
         <>
-          {paymentOpen && (
+          {(paymentOpen || billCheckOpen) && (
           <PaymentModal
-            isOpen={paymentOpen}
-            onClose={() => setPaymentOpen(false)}
-            onPaymentComplete={handlePaymentComplete}
+            isOpen={paymentOpen || billCheckOpen}
+            purpose={billCheckOpen ? 'bill-check' : 'payment'}
+            onClose={() => { setPaymentOpen(false); setBillCheckOpen(false); }}
+            onPaymentComplete={billCheckOpen ? () => {
+              setBillCheckOpen(false);
+              void fetchTables({ silent: true });
+              if (selectedTable) void fetchOrderForTable(selectedTable.id);
+            } : handlePaymentComplete}
             total={currentTotal}
             subtotal={currentBill.subtotal}
             serviceCharge={currentBill.serviceCharge}

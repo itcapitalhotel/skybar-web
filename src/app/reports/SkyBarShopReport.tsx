@@ -13,8 +13,10 @@ import {
   formatReportMoney,
   gridColumnTotals,
   grossBillTotal,
+  isEntMethod,
   paymentMethodBreakdown,
   paymentRowsFromApi,
+  reportRevenueShare,
   uniqueChecks,
   DEFAULT_REPORT_RATES,
   type MenuCategoryLookup,
@@ -112,17 +114,21 @@ export default function SkyBarShopReport({
     (s, d) => s + (Number(d.guestCount ?? d.covers ?? 1) || 1),
     0,
   );
-  const paymentOrdersTotal = paymentRows.reduce((s, r) => s + r.orders, 0);
-  const paymentAmountTotal = paymentRows.reduce((s, r) => s + r.totalAfterDiscount, 0);
+  const countedPayments = paymentRows.filter((r) => !isEntMethod(r.method));
+  const paymentOrdersTotal = countedPayments.reduce((s, r) => s + r.orders, 0);
+  const paymentAmountTotal = countedPayments.reduce((s, r) => s + r.totalAfterDiscount, 0);
+  const entIsShown = paymentRows.some((r) => isEntMethod(r.method))
+    || checks.some((detail) => reportRevenueShare(detail) < 1);
   const orderTypeRows = (() => {
     const map = new Map<string, { checks: number; guests: number; total: number; totalAfterDiscount: number }>();
     for (const detail of checks) {
       const name = detail.orderTypeName?.trim() || '—';
       const row = map.get(name) ?? { checks: 0, guests: 0, total: 0, totalAfterDiscount: 0 };
+      const share = reportRevenueShare(detail);
       row.checks += 1;
       row.guests += Number(detail.guestCount ?? detail.covers ?? 0) || 0;
-      row.total += grossBillTotal(detail, rates);
-      row.totalAfterDiscount += chargedTotal(detail, rates);
+      row.total += grossBillTotal(detail, rates) * share;
+      row.totalAfterDiscount += chargedTotal(detail, rates) * share;
       map.set(name, row);
     }
     return Array.from(map, ([name, row]) => ({ name, ...row }));
@@ -277,6 +283,13 @@ export default function SkyBarShopReport({
                   <td className={`${tdNum} font-semibold`}>{formatReportMoney(paymentAmountTotal)}</td>
                 </tr>
               ) : null}
+              {entIsShown ? (
+                <tr>
+                  <td colSpan={3} className={`${td} text-[10px] text-gray-500`}>
+                    ENT is shown above and is not included in the total.
+                  </td>
+                </tr>
+              ) : null}
             </tbody>
           </table>
         </section>
@@ -392,6 +405,11 @@ export default function SkyBarShopReport({
                 ) : null}
               </tbody>
             </table>
+            {entIsShown ? (
+              <p className="mt-1 text-[10px] text-gray-500">
+                Column totals leave out ENT. The ENT amounts in the rows are for reference only.
+              </p>
+            ) : null}
           </div>
         </section>
       </div>

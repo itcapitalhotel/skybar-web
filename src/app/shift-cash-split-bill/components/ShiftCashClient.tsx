@@ -347,7 +347,7 @@ export default function ShiftCashClient() {
         onClose={() => setMergeOpen(false)}
         tables={floorTableShapes}
         tableOrders={tableOrders}
-        onMerged={() => void loadFloor()}
+        onMerged={() => loadFloor()}
       />
     </div>
   );

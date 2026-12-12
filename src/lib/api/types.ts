@@ -704,8 +704,9 @@ export interface ReceiptResponse extends ProcessPaymentResponse {
 
 /**
  * POST /api/receipts/print
- * - Guest bill before payment: send `tableId` (+ optional discount/tip/method fields)
- * - Reprint after payment: send `paymentId`
+ * - Bill check before payment: send `tableId` and any discount/tip already entered.
+ *   Do not send paymentId, method, cardName, cardNumber, cashTendered, or roomNumber.
+ * - Reprint after payment: send `paymentId`, not `tableId`.
  */
 export interface PrintReceiptRequest {
   tableId?: string;
@@ -1431,6 +1432,31 @@ export interface PrintLongReportResponse {
   totalOrders: number;
   itemLines: number;
   checks: number;
+  printed: boolean;
+  message: string;
+}
+
+/** POST /api/analytics/item-summary/print — today only, name and quantity. */
+export interface PrintItemSummaryRequest {
+  printerName?: string;
+  printerIp: string;
+  printerPort?: number;
+  timezone?: string;
+  zoneId?: string;
+}
+
+export interface PrintItemSummaryLine {
+  name: string;
+  qty: number;
+}
+
+export interface PrintItemSummaryResponse {
+  printerName?: string;
+  printerIp?: string;
+  printerPort?: number;
+  businessDate?: string;
+  items?: PrintItemSummaryLine[];
+  totalQty?: number;
   printed: boolean;
   message: string;
 }

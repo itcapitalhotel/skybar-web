@@ -4,7 +4,7 @@ import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react'
 import TopNav from '@/components/TopNav';
 import LockModal from '@/components/LockModal';
 import {
-  Printer, FileSpreadsheet, Receipt, Users,
+  Printer, FileSpreadsheet, Receipt, Users, ClipboardList,
   BarChart3, ArrowUpDown, RefreshCw, AlertCircle,
 } from 'lucide-react';
 import OrderDetailModal from '@/app/reports/OrderDetailModal';
@@ -35,6 +35,19 @@ import type {
 } from '@/lib/api/types';
 import { buildTableZoneLookup, resolveZoneFromFields } from '@/lib/zoneResolve';
 import { visibleTableLabel } from '@/lib/tableName';
+
+function openTableLabels(tables: TableData[]): string[] {
+  return tables
+    .filter((table) => table.status === 'occupied' || table.status === 'bill')
+    .map((table) => visibleTableLabel(table.label) || 'Unnamed table');
+}
+
+function openTablesMessage(labels: string[]): string {
+  const shown = labels.slice(0, 8);
+  const rest = labels.length - shown.length;
+  const list = rest > 0 ? `${shown.join(', ')}, and ${rest} more` : shown.join(', ');
+  return `Close every open table before the long report. Still open: ${list}.`;
+}
 
 async function mapPool<T, R>(items: T[], limit: number, run: (item: T) => Promise<R>): Promise<R[]> {
   const results = new Array<R>(items.length);
@@ -217,6 +230,7 @@ export default function ReportsPage() {
   const [venueTimezone, setVenueTimezone] = useState('Asia/Bangkok');
   const [venueRates, setVenueRates] = useState<ReportRates>(DEFAULT_REPORT_RATES);
   const [printingLong, setPrintingLong] = useState(false);
+  const [printingItems, setPrintingItems] = useState(false);
   const reportGen = useRef(0);
 
   const loadReport = useCallback(async () => {
@@ -488,6 +502,18 @@ export default function ReportsPage() {
     const port = Number(reportPrinter.port) || 9100;
     setPrintingLong(true);
     try {
+      let tables: TableData[];
+      try {
+        tables = await tablesApi.list();
+      } catch {
+        toast.error('Could not check open tables, so the long report was not printed.');
+        return;
+      }
+      const openLabels = openTableLabels(tables);
+      if (openLabels.length > 0) {
+        toast.error(openTablesMessage(openLabels));
+        return;
+      }
       const result = await analyticsApi.printLongReport({
         printerName: reportPrinter.name.trim() || undefined,
         printerIp,
@@ -507,6 +533,36 @@ export default function ReportsPage() {
       toast.error(err instanceof Error ? err.message : 'Could not print the long report');
     } finally {
       setPrintingLong(false);
+    }
+  };
+
+  const handlePrintItemSummary = async () => {
+    if (printingItems) return;
+    const printerIp = reportPrinter.ip.trim();
+    if (!printerIp) {
+      toast.error('Add the long report printer IP in Admin Config first.');
+      return;
+    }
+    const port = Number(reportPrinter.port) || 9100;
+    setPrintingItems(true);
+    try {
+      const result = await analyticsApi.printItemSummary({
+        printerName: reportPrinter.name.trim() || undefined,
+        printerIp,
+        printerPort: port,
+        timezone: venueTimezone,
+        zoneId: printZoneId || undefined,
+      });
+      if (result.printed) {
+        const qty = Number(result.totalQty);
+        toast.success(Number.isFinite(qty) ? `Item summary printed · ${qty} sold today` : 'Item summary printed');
+      } else {
+        toast.error(result.message || 'The item summary did not print');
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not print the item summary');
+    } finally {
+      setPrintingItems(false);
     }
   };
 
@@ -537,7 +593,7 @@ export default function ReportsPage() {
                 : 'Long report printer is not set. Add the printer IP in Admin Config.'}
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center justify-end gap-2">
             <button
               onClick={() => void loadReport()}
               disabled={loading}
@@ -556,11 +612,20 @@ export default function ReportsPage() {
             <button
               onClick={() => void handlePrintLongReport()}
               disabled={printingLong}
-              title={reportPrinter.ip ? `Sends the long tape to ${reportPrinter.ip}:${reportPrinter.port || 9100}` : 'Set the printer IP in Admin Config'}
+              title={reportPrinter.ip ? `Sends the long tape to ${reportPrinter.ip}:${reportPrinter.port || 9100}. Every table must be closed first.` : 'Set the printer IP in Admin Config'}
               className="flex items-center gap-2 px-3 py-2 rounded-lg bg-indigo-500/15 border border-indigo-500/30 text-indigo-300 hover:bg-indigo-500/25 text-xs font-semibold transition-all disabled:opacity-50"
             >
               <Receipt size={14} />
               {printingLong ? 'Printing…' : 'Print long report'}
+            </button>
+            <button
+              onClick={() => void handlePrintItemSummary()}
+              disabled={printingItems}
+              title={reportPrinter.ip ? `Today's item quantities to ${reportPrinter.ip}:${reportPrinter.port || 9100}` : 'Set the printer IP in Admin Config'}
+              className="flex items-center gap-2 px-3 py-2 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-300 hover:bg-amber-500/25 text-xs font-semibold transition-all disabled:opacity-50"
+            >
+              <ClipboardList size={14} />
+              {printingItems ? 'Printing…' : 'Summary item sold'}
             </button>
             <button
               onClick={handleExcel}

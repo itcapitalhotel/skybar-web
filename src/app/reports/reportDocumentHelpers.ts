@@ -103,6 +103,33 @@ function billedNet(detail: AnalyticsTransactionDetail): number {
   return roundReportMoney(Number(detail.subtotal ?? 0));
 }
 
+export function isEntMethod(method?: string | null): boolean {
+  const name = (method ?? '').trim().toLowerCase();
+  return name === 'ent' || name === 'entertainment';
+}
+
+/** ENT is listed on the report and left out of every money total. */
+function entTenderAmount(detail: AnalyticsTransactionDetail): number {
+  const payments = detail.payments ?? [];
+  if (payments.length > 0) {
+    return roundReportMoney(
+      payments
+        .filter((payment) => isEntMethod(payment.method))
+        .reduce((sum, payment) => sum + paymentTenderAmount(payment), 0),
+    );
+  }
+  return isEntMethod(detail.method) ? collectedTotal(detail) : 0;
+}
+
+/** 1 when the check has no ENT. 0 when it is only ENT. A split keeps the non-ENT share. */
+export function reportRevenueShare(detail: AnalyticsTransactionDetail): number {
+  const collected = collectedTotal(detail);
+  const ent = entTenderAmount(detail);
+  if (ent <= 0) return 1;
+  if (collected <= 0) return 0;
+  return Math.max(0, collected - ent) / collected;
+}
+
 /** Cash actually taken: every tender on the check. */
 export function collectedTotal(detail: AnalyticsTransactionDetail): number {
   const payments = detail.payments ?? [];
@@ -255,15 +282,17 @@ export function aggregateSalesByCategoryType(
   let drink = 0;
 
   for (const d of uniqueChecks(details)) {
+    const share = reportRevenueShare(d);
+    if (share <= 0) continue;
     const fromPayment = paymentLevelCategorySales(d);
     if (fromPayment.food > 0 || fromPayment.drink > 0) {
-      food += fromPayment.food;
-      drink += fromPayment.drink;
+      food += fromPayment.food * share;
+      drink += fromPayment.drink * share;
       continue;
     }
     const fromLines = aggregateSalesFromLineItems(orderItems(d), lookup);
-    food += fromLines.food;
-    drink += fromLines.drink;
+    food += fromLines.food * share;
+    drink += fromLines.drink * share;
   }
 
   return { food, drink };
@@ -281,15 +310,18 @@ export function aggregateFinancials(
   let billTotal = 0;
   let grandTotal = 0;
   for (const d of uniqueChecks(details)) {
+    const share = reportRevenueShare(d);
+    if (share <= 0) continue;
     const settled = settleCheckFinancials(d, rates);
     const raw = d as unknown as Record<string, unknown>;
-    subtotal += settled.subtotal;
-    serviceCharge += settled.serviceCharge;
-    vat += settled.vat;
-    tips += Number(d.tip ?? raw.tips ?? raw.tip ?? 0);
-    discount += settled.discount;
-    billTotal += settled.billTotal;
-    grandTotal += settled.collected > 0 ? settled.collected : settled.grandTotal;
+    subtotal += settled.subtotal * share;
+    serviceCharge += settled.serviceCharge * share;
+    vat += settled.vat * share;
+    tips += Number(d.tip ?? raw.tips ?? raw.tip ?? 0) * share;
+    discount += settled.discount * share;
+    billTotal += settled.billTotal * share;
+    const taken = settled.collected > 0 ? settled.collected : settled.grandTotal;
+    grandTotal += taken * share;
   }
   return {
     subtotal: roundReportMoney(subtotal),
@@ -410,11 +442,13 @@ export function discountAmount(detail: Parameters<typeof discountParts>[0]): num
 }
 
 /** Discount kinds across the report, including Disc. Items. Empty kinds are omitted. */
-export function discountBreakdown(details: Parameters<typeof discountParts>[0][]): ReportDiscountPart[] {
+export function discountBreakdown(details: AnalyticsTransactionDetail[]): ReportDiscountPart[] {
   const totals = new Map<string, number>();
   for (const detail of uniqueChecks(details)) {
+    const share = reportRevenueShare(detail);
+    if (share <= 0) continue;
     for (const part of discountParts(detail)) {
-      totals.set(part.type, roundReportMoney((totals.get(part.type) ?? 0) + part.amount));
+      totals.set(part.type, roundReportMoney((totals.get(part.type) ?? 0) + part.amount * share));
     }
   }
   return Array.from(totals.entries()).map(([type, amount]) => ({ type, amount }));
@@ -469,6 +503,8 @@ export interface ReportGridRow {
   paymentId: string;
   /** Sequential order id used by reopen and payment correction. */
   orderId: string;
+  /** Share of this check that counts in totals. ENT-only checks are 0. */
+  revenueShare: number;
   isOrderSummaryOnly?: boolean;
 }
 
@@ -658,6 +694,7 @@ export function buildReportGridRows(
       closedAt: fmtReportDateTime(d.closedAt ?? d.time),
       paymentId: d.paymentId,
       orderId: d.orderId ?? '',
+      revenueShare: reportRevenueShare(d),
     };
 
     if (items.length === 0) {
@@ -719,13 +756,14 @@ export function buildReportGridRows(
 export function gridColumnTotals(rows: ReportGridRow[]) {
   return rows.reduce(
     (acc, r) => {
-      if (r.subtotal > 0 || r.isOrderSummaryOnly) acc.subtotal += r.subtotal;
-      if (r.serviceCharge > 0 || r.isOrderSummaryOnly) acc.serviceCharge += r.serviceCharge;
-      if (r.vat > 0 || r.isOrderSummaryOnly) acc.vat += r.vat;
-      if (r.orderTotal > 0 || r.isOrderSummaryOnly) acc.orderTotal += r.orderTotal;
-      if (r.totalAfterDiscount > 0 || r.isOrderSummaryOnly) acc.totalAfterDiscount += r.totalAfterDiscount;
-      acc.tip += r.tip;
-      acc.discount += r.discountParts.reduce((s, p) => s + p.amount, 0);
+      const share = r.revenueShare ?? 1;
+      if (r.subtotal > 0 || r.isOrderSummaryOnly) acc.subtotal += r.subtotal * share;
+      if (r.serviceCharge > 0 || r.isOrderSummaryOnly) acc.serviceCharge += r.serviceCharge * share;
+      if (r.vat > 0 || r.isOrderSummaryOnly) acc.vat += r.vat * share;
+      if (r.orderTotal > 0 || r.isOrderSummaryOnly) acc.orderTotal += r.orderTotal * share;
+      if (r.totalAfterDiscount > 0 || r.isOrderSummaryOnly) acc.totalAfterDiscount += r.totalAfterDiscount * share;
+      acc.tip += r.tip * share;
+      acc.discount += r.discountParts.reduce((s, p) => s + p.amount, 0) * share;
       return acc;
     },
     { subtotal: 0, serviceCharge: 0, vat: 0, orderTotal: 0, totalAfterDiscount: 0, tip: 0, discount: 0 },
@@ -809,13 +847,19 @@ export function buildShopReportCsv(
   lines.push(csvRow(['Payment Method', 'Tenders', 'Amount taken']));
   let payOrders = 0;
   let payTotal = 0;
+  let entShown = false;
   for (const r of paymentRows) {
     lines.push(csvRow([r.method, r.orders, moneyCsv(r.totalAfterDiscount)]));
+    if (isEntMethod(r.method)) {
+      entShown = true;
+      continue;
+    }
     payOrders += r.orders;
     payTotal += r.totalAfterDiscount;
   }
   if (paymentRows.length > 0) {
     lines.push(csvRow(['TOTAL', payOrders, moneyCsv(payTotal)]));
+    if (entShown) lines.push(csvRow(['ENT is shown above and is not included in TOTAL']));
   }
   lines.push('');
 

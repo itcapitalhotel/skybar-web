@@ -27,6 +27,7 @@ import type {
   DashboardKpiSummary, DashboardSummary, ZoneRevenue, TopItem, PaymentBreakdown, HourlyZoneRevenue,
   AppNotification, UnreadCountResponse,
   VenueConfig, PrinterTestResponse, PrintLongReportRequest, PrintLongReportResponse,
+  PrintItemSummaryRequest, PrintItemSummaryResponse,
   AnalyticsSummary, AnalyticsQueryParams, AnalyticsTransaction, AnalyticsTransactionDetail,
   AnalyticsRevenueSeriesPoint, AnalyticsZoneRevenue,
   OrderDetailsResponse,
@@ -736,6 +737,8 @@ export const analyticsApi = {
   },
   printLongReport: (data: PrintLongReportRequest) =>
     post<PrintLongReportResponse>('/analytics/report/print', data),
+  printItemSummary: (data: PrintItemSummaryRequest) =>
+    post<PrintItemSummaryResponse>('/analytics/item-summary/print', data),
   getTransaction: async (paymentId: string) => {
     const raw = await get<Record<string, unknown>>(
       `/analytics/transactions/${encodeURIComponent(paymentId)}`,

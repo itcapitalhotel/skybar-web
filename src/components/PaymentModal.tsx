@@ -1,10 +1,11 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
-import { X, CreditCard, Banknote, QrCode, BedDouble, Ticket, CheckCircle2, ChevronRight } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { X, CreditCard, Banknote, QrCode, BedDouble, Ticket, CheckCircle2, ChevronRight, Printer } from 'lucide-react';
 import { toast } from 'sonner';
-import { menuApi, menuCategoryApi, paymentsApi } from '@/lib/api/client';
+import { menuApi, menuCategoryApi, paymentsApi, receiptsApi } from '@/lib/api/client';
 import { applyVenueRates, loadVenueRates, venueGrossMultiplier, DEFAULT_VENUE_RATES } from '@/lib/venueRates';
+import { billDiscountHasValue, clearBillDiscount, readBillDiscount, writeBillDiscount } from '@/lib/billDiscountDraft';
 import { getAuthUser } from '@/lib/api/config';
 import type { PaymentMethod } from '@/lib/api/types';
 import { formatChangeRiel } from '@/lib/receiptMoney';
@@ -28,6 +29,8 @@ interface PaymentModalProps {
   /** Open check lines — used to compute food/drink subtotals on pay (optional) */
   orderLineItems?: ReportLineItemLike[];
   onPaymentComplete?: () => void;
+  /** Bill check prints a temporary slip. Payment method is only for a real payment. */
+  purpose?: 'payment' | 'bill-check';
 }
 
 type PayMethod = PaymentMethod;
@@ -190,7 +193,9 @@ export default function PaymentModal({
   guestCount = 1,
   orderLineItems,
   onPaymentComplete,
+  purpose = 'payment',
 }: PaymentModalProps) {
+  const billCheck = purpose === 'bill-check';
   const tableName = (() => {
     const name = (tableLabel ?? '').trim();
     if (!name || name === tableId) return 'Table';
@@ -216,7 +221,9 @@ export default function PaymentModal({
   const [drinkSubtotalCap, setDrinkSubtotalCap] = useState<number | null>(null);
   const [processing, setProcessing] = useState(false);
   const [success, setSuccess] = useState(false);
+  const [carriedFromBillCheck, setCarriedFromBillCheck] = useState(false);
   const [rates, setRates] = useState(DEFAULT_VENUE_RATES);
+  const holdDraftSave = useRef(false);
 
   const discountableItems = (orderLineItems ?? []).filter(
     (it) => it.id && (it.status == null || it.status !== 'Voided'),
@@ -224,7 +231,9 @@ export default function PaymentModal({
 
   useEffect(() => {
     if (!isOpen) return;
+    holdDraftSave.current = true;
     void loadVenueRates().then(setRates);
+    const draft = readBillDiscount(tableId);
     setSelectedMethods(['card']);
     setTenderAmounts({});
     setCashReceived('');
@@ -232,19 +241,51 @@ export default function PaymentModal({
     setCardNumber('');
     setRoomNumber('');
     setTip('');
-    setDiscountKinds([]);
-    setDiscountTotal('');
-    setDiscountFood('');
-    setDiscountDrink('');
-    setDiscountTotalPercent('');
-    setDiscountFoodPercent('');
-    setDiscountDrinkPercent('');
-    setItemDiscountDrafts({});
+    setDiscountKinds((draft?.kinds ?? []) as DiscountKind[]);
+    setDiscountTotal(draft?.discountTotal ?? '');
+    setDiscountFood(draft?.discountFood ?? '');
+    setDiscountDrink(draft?.discountDrink ?? '');
+    setDiscountTotalPercent(draft?.discountTotalPercent ?? '');
+    setDiscountFoodPercent(draft?.discountFoodPercent ?? '');
+    setDiscountDrinkPercent(draft?.discountDrinkPercent ?? '');
+    setItemDiscountDrafts(draft?.itemDiscounts ?? {});
+    setCarriedFromBillCheck(purpose === 'payment' && billDiscountHasValue(draft));
     setFoodSubtotalCap(null);
     setDrinkSubtotalCap(null);
     setProcessing(false);
     setSuccess(false);
-  }, [isOpen, tableId]);
+  }, [isOpen, tableId, purpose]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    if (holdDraftSave.current) {
+      holdDraftSave.current = false;
+      return;
+    }
+    writeBillDiscount(tableId, {
+      kinds: discountKinds,
+      discountTotal,
+      discountFood,
+      discountDrink,
+      discountTotalPercent,
+      discountFoodPercent,
+      discountDrinkPercent,
+      itemDiscounts: itemDiscountDrafts,
+    });
+    setCarriedFromBillCheck(purpose === 'payment' && billDiscountHasValue(readBillDiscount(tableId)));
+  }, [
+    isOpen,
+    tableId,
+    purpose,
+    discountKinds,
+    discountTotal,
+    discountFood,
+    discountDrink,
+    discountTotalPercent,
+    discountFoodPercent,
+    discountDrinkPercent,
+    itemDiscountDrafts,
+  ]);
 
   useEffect(() => {
     if (!isOpen || !orderLineItems?.length) return;
@@ -367,26 +408,28 @@ export default function PaymentModal({
     || (Boolean(cardName) && cardNumber.trim().length > 0);
 
   const handleProcess = async () => {
-    if (selectedMethods.includes('card') && !cardNumber.trim()) {
-      toast.error('Enter the card transaction number');
-      return;
-    }
-    if (selectedMethods.includes('room') && !roomNumber.trim()) {
-      toast.error('Enter a room number');
-      return;
-    }
-    if (mixedTender && tenderParts.some((t) => t.amount <= 0)) {
-      toast.error('Enter how much each method pays. Leave one blank to use the rest.');
-      return;
-    }
-    const tenderSum = Math.round(tenderParts.reduce((s, t) => s + t.amount, 0) * 100) / 100;
-    if (mixedTender && Math.abs(tenderSum - amountDue) > 0.02) {
-      toast.error(`Tender amounts must equal $${amountDue.toFixed(2)}`);
-      return;
-    }
-    if (selectedMethods.includes('cash') && cashChange < -0.009) {
-      toast.error('Cash received is less than the cash portion');
-      return;
+    if (!billCheck) {
+      if (selectedMethods.includes('card') && !cardNumber.trim()) {
+        toast.error('Enter the card transaction number');
+        return;
+      }
+      if (selectedMethods.includes('room') && !roomNumber.trim()) {
+        toast.error('Enter a room number');
+        return;
+      }
+      if (mixedTender && tenderParts.some((t) => t.amount <= 0)) {
+        toast.error('Enter how much each method pays. Leave one blank to use the rest.');
+        return;
+      }
+      const tenderSum = Math.round(tenderParts.reduce((s, t) => s + t.amount, 0) * 100) / 100;
+      if (mixedTender && Math.abs(tenderSum - amountDue) > 0.02) {
+        toast.error(`Tender amounts must equal $${amountDue.toFixed(2)}`);
+        return;
+      }
+      if (selectedMethods.includes('cash') && cashChange < -0.009) {
+        toast.error('Cash received is less than the cash portion');
+        return;
+      }
     }
     if (billPercent > 100 || foodPercent > 100 || drinkPercent > 100) {
       toast.error('Discount percent cannot be more than 100');
@@ -455,6 +498,35 @@ export default function PaymentModal({
           percent: r.pct > 0 ? r.pct : undefined,
         }));
 
+      if (billCheck) {
+        const result = await receiptsApi.print({
+          tableId,
+          staffId: staffId ?? null,
+          tip: tipAmount > 0 ? tipAmount : 0,
+          discountTotal: billDiscount,
+          discountFood: foodDiscount,
+          discountDrink: drinkDiscount,
+          discountTotalPercent: billPercent,
+          discountFoodPercent: foodPercent,
+          discountDrinkPercent: drinkPercent,
+          ...(itemDiscounts.length > 0 ? { itemDiscounts } : {}),
+          ...(foodSubtotal != null ? { foodSubtotal } : {}),
+          ...(drinkSubtotal != null ? { drinkSubtotal } : {}),
+        });
+        if (!result.receiptPrinted) {
+          toast.error(result.receiptPrintMessage || 'Bill check sent but printer did not confirm');
+          return;
+        }
+        setSuccess(true);
+        setTimeout(() => {
+          toast.success('Bill check printed');
+          setSuccess(false);
+          onClose();
+          onPaymentComplete?.();
+        }, 900);
+        return;
+      }
+
       const cashTendered = selectedMethods.includes('cash')
         ? (moneyInput(cashReceived) || cashPortion)
         : undefined;
@@ -502,6 +574,7 @@ export default function PaymentModal({
         const changeNote = result.change && result.change > 0
           ? ` · change $${Number(result.change).toFixed(2)} (${formatChangeRiel(Number(result.change))})`
           : '';
+        clearBillDiscount(tableId);
         toast.success(`Payment of $${amountDue.toFixed(2)} processed via ${methodLabel}${changeNote}`, { duration: 3000 });
         if (result.receiptPrinted === false) {
           toast.warning(
@@ -515,7 +588,7 @@ export default function PaymentModal({
         onPaymentComplete?.();
       }, 1500);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Payment failed');
+      toast.error(err instanceof Error ? err.message : (billCheck ? 'Failed to print bill check' : 'Payment failed'));
     } finally {
       setProcessing(false);
     }
@@ -539,7 +612,7 @@ export default function PaymentModal({
             <div className="w-16 h-16 rounded-full bg-emerald-500/20 border border-emerald-500/30 flex items-center justify-center neon-emerald">
               <CheckCircle2 size={32} className="text-emerald-400" />
             </div>
-            <h3 className="text-lg font-semibold text-foreground">Payment Successful</h3>
+            <h3 className="text-lg font-semibold text-foreground">{billCheck ? 'Bill check printed' : 'Payment Successful'}</h3>
             <p className="text-muted-foreground text-sm">${amountDue.toFixed(2)} — {tableName}</p>
             {cashChange > 0 ? (
               <p className="text-amber-400 text-sm font-semibold text-tabular">Change ${cashChange.toFixed(2)}</p>
@@ -549,8 +622,10 @@ export default function PaymentModal({
           <div className="p-4 md:p-6">
             <div className="flex items-center justify-between mb-4 md:mb-5">
               <div>
-                <h3 className="text-base font-semibold text-foreground">Process Payment</h3>
-                <p className="text-xs text-muted-foreground">{tableName} · Total Due</p>
+                <h3 className="text-base font-semibold text-foreground">{billCheck ? 'Bill Check' : 'Process Payment'}</h3>
+                <p className="text-xs text-muted-foreground">
+                  {billCheck ? `${tableName} · temporary slip, not a payment` : `${tableName} · Total Due`}
+                </p>
               </div>
               <button onClick={onClose} className="p-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-all">
                 <X size={16} />
@@ -599,6 +674,9 @@ export default function PaymentModal({
                 })}
               </div>
               <p className="text-[10px] text-muted-foreground">Select one or more. Enter a dollar amount, a percent, or both.</p>
+              {carriedFromBillCheck ? (
+                <p className="text-[10px] text-emerald-400">Discount from the bill check is already filled in. Change it here if the guest wants a different amount.</p>
+              ) : null}
               {billOn && (
                 <DiscountKindFields
                   label="Discount on total"
@@ -713,6 +791,8 @@ export default function PaymentModal({
               />
             </div>
 
+            {!billCheck && (
+            <>
             <div className="mb-2">
               <label className="text-xs text-muted-foreground block mb-1.5 font-medium">Payment method</label>
               <p className="text-[10px] text-muted-foreground mb-2">
@@ -944,22 +1024,32 @@ export default function PaymentModal({
                 <p className="text-xs text-muted-foreground text-center">Entertainment account</p>
               </div>
             )}
+            </>
+            )}
+
+            {billCheck && (
+              <p className="text-[11px] text-muted-foreground mb-3">
+                Discount and tip print on this slip. Cash, card, QR, room, and ENT are chosen only when you take payment.
+              </p>
+            )}
 
             <button
               onClick={handleProcess}
               disabled={
                 processing
-                || !cardReady
-                || (selectedMethods.includes('room') && !roomNumber.trim())
-                || (selectedMethods.includes('cash') && cashChange < -0.009)
+                || (!billCheck && !cardReady)
+                || (!billCheck && selectedMethods.includes('room') && !roomNumber.trim())
+                || (!billCheck && selectedMethods.includes('cash') && cashChange < -0.009)
               }
               className="w-full btn-primary rounded-xl py-3 md:py-3.5 font-semibold text-sm flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {processing ? (
                 <span className="flex items-center gap-2">
                   <span className="w-4 h-4 border-2 border-primary-foreground/30 border-t-primary-foreground rounded-full animate-spin" />
-                  Processing...
+                  {billCheck ? 'Printing…' : 'Processing...'}
                 </span>
+              ) : billCheck ? (
+                <>Print bill check <Printer size={16} /></>
               ) : (
                 <>Confirm Payment <ChevronRight size={16} /></>
               )}

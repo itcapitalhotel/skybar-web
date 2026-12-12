@@ -12,7 +12,7 @@ interface MergeTablesModalProps {
   onClose: () => void;
   tables: TableData[];
   tableOrders: Record<string, OrderItem[]>;
-  onMerged?: () => void;
+  onMerged?: () => void | Promise<void>;
 }
 
 export default function MergeTablesModal({ isOpen, onClose, tables, tableOrders, onMerged }: MergeTablesModalProps) {
@@ -48,25 +48,36 @@ export default function MergeTablesModal({ isOpen, onClose, tables, tableOrders,
   const totalGuests = selectedTables.reduce((a, t) => a + t.guests, 0);
 
   const handleConfirm = async () => {
+    if (merging) return;
     if (selectedIds.length < 2) {
       toast.error('Select at least 2 tables to merge');
       return;
     }
     if (!primaryId) return;
+    const targetTableId = primaryId;
+    const sources = selectedIds.filter((id) => id !== targetTableId);
+    if (sources.length === 0) return;
     setMerging(true);
+    let completed = 0;
     try {
-      const others = selectedIds.filter(id => id !== primaryId);
-      for (const sourceId of others) {
-        await tablesApi.merge({ sourceTableId: sourceId, targetTableId: primaryId });
+      for (const sourceTableId of sources) {
+        await tablesApi.merge({ sourceTableId, targetTableId });
+        completed += 1;
       }
-      toast.success(`Tables ${selectedTables.map(t => t.label).join(', ')} merged into Table ${primaryTable?.label}`);
+      const primaryLabel = primaryTable?.label ?? 'the primary table';
+      const fromLabels = selectedTables
+        .filter((t) => t.id !== targetTableId)
+        .map((t) => t.label)
+        .join(', ');
+      toast.success(fromLabels ? `${fromLabels} merged into ${primaryLabel}` : `Tables merged into ${primaryLabel}`);
       setSelectedIds([]);
       setPrimaryId(null);
       setStep('select');
-      onMerged?.();
+      await onMerged?.();
       onClose();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed to merge tables');
+      if (completed > 0) await onMerged?.();
     } finally {
       setMerging(false);
     }
@@ -306,11 +317,13 @@ export default function MergeTablesModal({ isOpen, onClose, tables, tableOrders,
                 ← Back
               </button>
               <button
-                onClick={handleConfirm}
-                className="flex-1 flex items-center justify-center gap-2 py-2.5 rounded-xl bg-violet-500/20 border border-violet-500/40 text-violet-300 text-sm font-semibold hover:bg-violet-500/30 transition-all"
+                type="button"
+                onClick={() => void handleConfirm()}
+                disabled={merging}
+                className="flex-1 flex items-center justify-center gap-2 py-2.5 rounded-xl bg-violet-500/20 border border-violet-500/40 text-violet-300 text-sm font-semibold hover:bg-violet-500/30 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 <Merge size={15} />
-                Confirm Merge
+                {merging ? 'Merging…' : 'Confirm Merge'}
               </button>
             </>
           )}

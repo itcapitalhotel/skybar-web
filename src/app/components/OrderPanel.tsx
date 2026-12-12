@@ -5,11 +5,10 @@ import { createPortal } from 'react-dom';
 import { ArrowLeftRight, Trash2, SplitSquareHorizontal, CreditCard, AlertTriangle, CheckCircle2, Clock, XCircle, Users, FileText, Minus, Plus, X, Printer } from 'lucide-react';
 import { TableData, OrderItem, calcOrderTotal } from './floorData';
 import type { UserRole } from '@/lib/api/types';
-import { receiptsApi } from '@/lib/api/client';
-import { getAuthUser } from '@/lib/api/config';
 import { applyVenueRates, loadVenueRates, DEFAULT_VENUE_RATES } from '@/lib/venueRates';
 import { toast } from 'sonner';
 import BilingualItemName from '@/components/BilingualItemName';
+import { ensureStaffNameCache, looksLikeStaffId, resolveStaffDisplay } from '@/lib/staffDisplay';
 
 interface OrderPanelProps {
   table: TableData | null;
@@ -22,6 +21,7 @@ interface OrderPanelProps {
   onOpenSplit: () => void;
   onOpenTransfer: () => void;
   onOpenPayment: () => void;
+  onOpenBillCheck: () => void;
   onRequestManagerPin: (action: string, onApprove: () => void) => void;
   onClearTable: () => void | Promise<void>;
 }
@@ -63,6 +63,7 @@ export default function OrderPanel({
   onOpenSplit,
   onOpenTransfer,
   onOpenPayment,
+  onOpenBillCheck,
   onClearTable,
 }: OrderPanelProps) {
   const [voidTarget, setVoidTarget] = useState<OrderItem | null>(null);
@@ -77,12 +78,32 @@ export default function OrderPanel({
   const [decreaseSaving, setDecreaseSaving] = useState(false);
   const [noteDrafts, setNoteDrafts] = useState<Record<string, string>>({});
   const [savingNoteId, setSavingNoteId] = useState<string | null>(null);
-  const [printingBill, setPrintingBill] = useState(false);
   const [rates, setRates] = useState(DEFAULT_VENUE_RATES);
+
+  const [staffName, setStaffName] = useState('');
 
   useEffect(() => {
     void loadVenueRates().then(setRates);
   }, []);
+
+  useEffect(() => {
+    const staff = table?.staff?.trim() ?? '';
+    if (!staff) {
+      setStaffName('');
+      return;
+    }
+    let cancelled = false;
+    const apply = () => {
+      if (cancelled) return;
+      const label = resolveStaffDisplay({ staff });
+      setStaffName(!label || label === '—' || looksLikeStaffId(label) ? '' : label);
+    };
+    apply();
+    void ensureStaffNameCache().then(apply);
+    return () => {
+      cancelled = true;
+    };
+  }, [table?.id, table?.staff]);
 
   if (!table) {
     return (
@@ -205,8 +226,12 @@ export default function OrderPanel({
             <h3 className="text-base font-semibold text-foreground truncate">{table.label}</h3>
             <div className="flex items-center gap-2 text-xs text-muted-foreground mt-0.5">
               <span className="flex items-center gap-1"><Users size={12} />{table.guests} guests</span>
-              <span>·</span>
-              <span className="truncate">Staff: {table.staff}</span>
+              {staffName ? (
+                <>
+                  <span>·</span>
+                  <span className="truncate">Staff: {staffName}</span>
+                </>
+              ) : null}
             </div>
           </div>
           <div className="flex gap-1.5 flex-shrink-0">
@@ -401,32 +426,13 @@ export default function OrderPanel({
             )}
             <button
               type="button"
-              disabled={activeItems.length === 0 || printingBill}
-              onClick={async () => {
-              if (!table?.id || printingBill) return;
-              setPrintingBill(true);
-              try {
-                const staffId = getAuthUser()?.id ?? undefined;
-                const result = await receiptsApi.print({
-                  tableId: table.id,
-                  staffId: staffId ?? null,
-                });
-                if (result.receiptPrinted) {
-                  toast.success('Bill check printed');
-                } else {
-                  toast.error(result.receiptPrintMessage || 'Bill check sent but printer did not confirm');
-                }
-              } catch (err) {
-                toast.error(err instanceof Error ? err.message : 'Failed to print bill check');
-              } finally {
-                setPrintingBill(false);
-              }
-            }}
-            className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/15 text-sm font-medium text-amber-400 transition-colors hover:bg-amber-500/25 disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            <Printer size={16} />
-            {printingBill ? 'Printing…' : 'Print bill'}
-          </button>
+              disabled={activeItems.length === 0}
+              onClick={onOpenBillCheck}
+              className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/15 text-sm font-medium text-amber-400 transition-colors hover:bg-amber-500/25 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <Printer size={16} />
+              Print bill
+            </button>
           </div>
 
           {canPay && (

@@ -13,6 +13,12 @@ export function getStaffNameForDisplay(): string {
   return user?.name ?? user?.id ?? 'Staff';
 }
 
+/** Staff ids are s19 or u2. A real name never uses that shape. */
+export function looksLikeStaffId(value: string | undefined | null): boolean {
+  const v = String(value ?? '').trim();
+  return /^s\d+$/i.test(v) || /^u[\w-]+$/i.test(v);
+}
+
 /** Backend placeholder when staff join fails — treat as missing. */
 export function isPlaceholderStaffLabel(value: string | undefined | null): boolean {
   const v = String(value ?? '').trim().toLowerCase();
@@ -23,6 +29,8 @@ export async function ensureStaffNameCache(options?: { force?: boolean }): Promi
   if (!options?.force && Object.keys(nameById).length > 0) return;
 
   const merged: Record<string, string> = { ...nameById };
+  const me = getAuthUser();
+  if (me?.id && me.name && !looksLikeStaffId(me.name)) merged[me.id] = me.name;
 
   try {
     const list = await staffApi.list();
@@ -77,7 +85,7 @@ export function pickStaffFields(raw: Record<string, unknown>): { staffId: string
   const staffLegacy = scalarOrFromStaffObject(raw.staff, 'name')
     || scalarOrFromStaffObject(raw.cashier, 'name');
 
-  if (!staffId && staffLegacy && /^u[\w-]+$/i.test(staffLegacy)) {
+  if (!staffId && staffLegacy && looksLikeStaffId(staffLegacy)) {
     staffId = staffLegacy;
   }
 
@@ -93,8 +101,12 @@ export function pickStaffFields(raw: Record<string, unknown>): { staffId: string
     || scalarOrFromStaffObject(raw.cashier, 'name')
     || '';
 
-  if (!staffName && staffLegacy && !/^u[\w-]+$/i.test(staffLegacy)) {
+  if (!staffName && staffLegacy && !looksLikeStaffId(staffLegacy)) {
     staffName = staffLegacy;
+  }
+  if (looksLikeStaffId(staffName)) {
+    if (!staffId) staffId = staffName;
+    staffName = '';
   }
 
   if (staffId && isPlaceholderStaffLabel(staffId)) staffId = '';
@@ -118,11 +130,17 @@ export function registerStaffNames(entries: Record<string, string>): void {
 
 /** Resolve staff label from API fields (staffId, staffName, or legacy staff string). */
 export function resolveStaffDisplay(raw: Record<string, unknown>): string {
-  const { staffId: id, staffName: explicitFromPick } = pickStaffFields(raw);
-  let explicit = String(raw.staffName ?? raw.staff_name ?? explicitFromPick ?? '').trim();
-  if (explicit === '[object Object]') explicit = explicitFromPick;
+  const picked = pickStaffFields(raw);
+  let id = picked.staffId;
+  let explicit = String(raw.staffName ?? raw.staff_name ?? picked.staffName ?? '').trim();
+  if (explicit === '[object Object]') explicit = picked.staffName;
   if (!explicit || explicit === '[object Object]') {
     explicit = scalarOrFromStaffObject(raw.staff, 'name') || scalarOrFromStaffObject(raw.staffId, 'name');
+  }
+
+  if (explicit && looksLikeStaffId(explicit)) {
+    if (!id) id = explicit;
+    explicit = '';
   }
 
   if (explicit && !isPlaceholderStaffLabel(explicit)) return explicit;
@@ -132,7 +150,7 @@ export function resolveStaffDisplay(raw: Record<string, unknown>): string {
   // If staff is already a human name (not an id), use it
   if (
     id &&
-    !/^u[\w-]+$/i.test(id) &&
+    !looksLikeStaffId(id) &&
     !isPlaceholderStaffLabel(id) &&
     id !== 'Staff'
   ) {

@@ -230,7 +230,7 @@ const API_SECTIONS: Section[] = [
   "message": "Tables merged successfully",
   "combinedOrderTotal": 601
 }`,
-        auth: 'Bearer Token (Manager)',
+        auth: 'Bearer Token (Admin, Manager, Supervisor, Service, Bartender, Cashier)',
       },
       {
         method: 'POST',
