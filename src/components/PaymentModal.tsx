@@ -5,7 +5,7 @@ import { X, CreditCard, Banknote, QrCode, BedDouble, Ticket, CheckCircle2, Chevr
 import { toast } from 'sonner';
 import { menuApi, menuCategoryApi, paymentsApi, receiptsApi } from '@/lib/api/client';
 import { applyVenueRates, loadVenueRates, venueGrossMultiplier, DEFAULT_VENUE_RATES } from '@/lib/venueRates';
-import { billDiscountHasValue, clearBillDiscount, readBillDiscount, writeBillDiscount } from '@/lib/billDiscountDraft';
+import { billDiscountHasValue, clearBillDiscount, readBillDiscount, writeBillDiscount, type BillDiscountDraft } from '@/lib/billDiscountDraft';
 import { getAuthUser } from '@/lib/api/config';
 import type { PaymentMethod } from '@/lib/api/types';
 import { formatChangeRiel } from '@/lib/receiptMoney';
@@ -116,6 +116,66 @@ function resolvedTenderParts(
   });
 }
 
+function priceTableDraft(
+  draft: BillDiscountDraft,
+  items: ReportLineItemLike[],
+  total: number,
+  foodBase: number,
+  drinkBase: number,
+) {
+  const billOn = draft.kinds.includes('total');
+  const foodOn = draft.kinds.includes('food');
+  const drinkOn = draft.kinds.includes('drink');
+  const itemsOn = draft.kinds.includes('items');
+  const billDiscount = billOn ? moneyInput(draft.discountTotal) : 0;
+  const foodDiscount = foodOn ? moneyInput(draft.discountFood) : 0;
+  const drinkDiscount = drinkOn ? moneyInput(draft.discountDrink) : 0;
+  const billPercent = billOn ? percentInput(draft.discountTotalPercent) : 0;
+  const foodPercent = foodOn ? percentInput(draft.discountFoodPercent) : 0;
+  const drinkPercent = drinkOn ? percentInput(draft.discountDrinkPercent) : 0;
+  const billPercentAmount = percentMoney(billPercent, total);
+  const foodPercentAmount = percentMoney(foodPercent, foodBase);
+  const drinkPercentAmount = percentMoney(drinkPercent, drinkBase);
+  const itemDiscountRows = itemsOn
+    ? items
+        .filter((it) => it.id && (it.status == null || it.status !== 'Voided'))
+        .map((it) => {
+          const id = String(it.id);
+          const line = draft.itemDiscounts[id] ?? { amount: '', percent: '' };
+          const lineTotal = Math.round((Number(it.unitPrice) || 0) * (Number(it.qty) || 1) * 100) / 100;
+          const fixed = moneyInput(line.amount);
+          const pct = percentInput(line.percent);
+          const fromPercent = percentMoney(pct, lineTotal);
+          const lineDiscount = Math.round((fixed + fromPercent) * 100) / 100;
+          return { id, name: it.name, qty: it.qty, lineTotal, fixed, pct, fromPercent, lineDiscount, draft: line };
+        })
+    : [];
+  const itemsDiscountSum = Math.round(itemDiscountRows.reduce((s, r) => s + r.lineDiscount, 0) * 100) / 100;
+  const discountSum = Math.round((
+    billDiscount + foodDiscount + drinkDiscount + itemsDiscountSum
+    + billPercentAmount + foodPercentAmount + drinkPercentAmount
+  ) * 100) / 100;
+  const tipAmount = Math.max(0, parseFloat(draft.tip || '0') || 0);
+  const amountDue = Math.max(0, Math.round((total - discountSum) * 100) / 100);
+  return {
+    billDiscount,
+    foodDiscount,
+    drinkDiscount,
+    billPercent,
+    foodPercent,
+    drinkPercent,
+    billPercentAmount,
+    foodPercentAmount,
+    drinkPercentAmount,
+    itemDiscountRows,
+    itemsDiscountSum,
+    discountSum,
+    itemsOn,
+    tipAmount,
+    amountDue,
+  };
+}
+
 function DiscountKindFields({
   label,
   hint,
@@ -223,15 +283,19 @@ export default function PaymentModal({
   const [success, setSuccess] = useState(false);
   const [carriedFromBillCheck, setCarriedFromBillCheck] = useState(false);
   const [rates, setRates] = useState(DEFAULT_VENUE_RATES);
-  const holdDraftSave = useRef(false);
+  /** Form state belongs to this table. Writes before that stay off other tables. */
+  const draftReadyFor = useRef<string | null>(null);
 
   const discountableItems = (orderLineItems ?? []).filter(
     (it) => it.id && (it.status == null || it.status !== 'Voided'),
   );
 
   useEffect(() => {
-    if (!isOpen) return;
-    holdDraftSave.current = true;
+    if (!isOpen) {
+      draftReadyFor.current = null;
+      return;
+    }
+    draftReadyFor.current = null;
     void loadVenueRates().then(setRates);
     const draft = readBillDiscount(tableId);
     setSelectedMethods(['card']);
@@ -240,7 +304,7 @@ export default function PaymentModal({
     setCardName('Visa');
     setCardNumber('');
     setRoomNumber('');
-    setTip('');
+    setTip(draft?.tip ?? '');
     setDiscountKinds((draft?.kinds ?? []) as DiscountKind[]);
     setDiscountTotal(draft?.discountTotal ?? '');
     setDiscountFood(draft?.discountFood ?? '');
@@ -258,8 +322,8 @@ export default function PaymentModal({
 
   useEffect(() => {
     if (!isOpen) return;
-    if (holdDraftSave.current) {
-      holdDraftSave.current = false;
+    if (draftReadyFor.current !== tableId) {
+      draftReadyFor.current = tableId;
       return;
     }
     writeBillDiscount(tableId, {
@@ -271,6 +335,7 @@ export default function PaymentModal({
       discountFoodPercent,
       discountDrinkPercent,
       itemDiscounts: itemDiscountDrafts,
+      tip,
     });
     setCarriedFromBillCheck(purpose === 'payment' && billDiscountHasValue(readBillDiscount(tableId)));
   }, [
@@ -285,6 +350,7 @@ export default function PaymentModal({
     discountFoodPercent,
     discountDrinkPercent,
     itemDiscountDrafts,
+    tip,
   ]);
 
   useEffect(() => {
@@ -408,6 +474,57 @@ export default function PaymentModal({
     || (Boolean(cardName) && cardNumber.trim().length > 0);
 
   const handleProcess = async () => {
+    const liveDraft: BillDiscountDraft = {
+      kinds: discountKinds,
+      discountTotal,
+      discountFood,
+      discountDrink,
+      discountTotalPercent,
+      discountFoodPercent,
+      discountDrinkPercent,
+      itemDiscounts: itemDiscountDrafts,
+      tip,
+    };
+    const formOwnsTable = draftReadyFor.current === tableId;
+    if (formOwnsTable) writeBillDiscount(tableId, liveDraft);
+    const tableDraft = formOwnsTable
+      ? liveDraft
+      : (readBillDiscount(tableId) ?? {
+          kinds: [],
+          discountTotal: '',
+          discountFood: '',
+          discountDrink: '',
+          discountTotalPercent: '',
+          discountFoodPercent: '',
+          discountDrinkPercent: '',
+          itemDiscounts: {},
+          tip: '',
+        });
+    const posted = priceTableDraft(
+      tableDraft,
+      orderLineItems ?? [],
+      total,
+      foodSubtotalCap ?? 0,
+      drinkSubtotalCap ?? 0,
+    );
+    const {
+      billDiscount,
+      foodDiscount,
+      drinkDiscount,
+      billPercent,
+      foodPercent,
+      drinkPercent,
+      billPercentAmount,
+      foodPercentAmount,
+      drinkPercentAmount,
+      itemDiscountRows,
+      itemsDiscountSum,
+      discountSum,
+      itemsOn,
+      tipAmount,
+      amountDue,
+    } = posted;
+
     if (!billCheck) {
       if (selectedMethods.includes('card') && !cardNumber.trim()) {
         toast.error('Enter the card transaction number');
@@ -675,7 +792,7 @@ export default function PaymentModal({
               </div>
               <p className="text-[10px] text-muted-foreground">Select one or more. Enter a dollar amount, a percent, or both.</p>
               {carriedFromBillCheck ? (
-                <p className="text-[10px] text-emerald-400">Discount from the bill check is already filled in. Change it here if the guest wants a different amount.</p>
+                <p className="text-[10px] text-emerald-400">This table’s bill-check discount and tip are already filled in. Other tables keep their own.</p>
               ) : null}
               {billOn && (
                 <DiscountKindFields

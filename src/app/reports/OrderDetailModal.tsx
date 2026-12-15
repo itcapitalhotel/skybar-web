@@ -17,13 +17,10 @@ import type {
   OrderSplitSession,
   OrderTransferRecord,
 } from '@/lib/api/types';
-import {
-  ensureStaffNameCache,
-  finalizeStaffDisplay,
-  pickStaffFields,
-  registerStaffNames,
-  resolveStaffDisplay,
-} from '@/lib/staffDisplay';
+function personName(value?: string | null): string {
+  const name = value?.trim();
+  return name || '—';
+}
 
 function fmtWhen(iso?: string): string {
   if (!iso) return '—';
@@ -33,23 +30,6 @@ function fmtWhen(iso?: string): string {
   } catch {
     return iso;
   }
-}
-
-function staffLabel(raw: Record<string, unknown> & {
-  staffId?: string;
-  staffName?: string;
-  staffRole?: string;
-  name?: string;
-}): string {
-  const fields = pickStaffFields(raw as Record<string, unknown>);
-  const resolved = resolveStaffDisplay(raw as Record<string, unknown>);
-  const name = finalizeStaffDisplay(resolved, fields.staffId);
-  const role =
-    typeof raw.staffRole === 'string' && raw.staffRole.trim() && raw.staffRole !== '[object Object]'
-      ? raw.staffRole.trim()
-      : '';
-  if (role && name !== 'Unassigned') return `${name} · ${role}`;
-  return name;
 }
 
 function payName(method?: string | null): string {
@@ -127,8 +107,6 @@ export default function OrderDetailModal({
 
       let analyticsError: string | null = null;
 
-      await ensureStaffNameCache();
-
       try {
         const detail = await analyticsApi.getTransaction(paymentId);
         if (cancelled) return;
@@ -150,15 +128,8 @@ export default function OrderDetailModal({
             /* analytics payload is enough */
           }
         }
-        if (listSnapshot?.staff) {
-          const sid = merged.openedByStaffId ?? merged.staffId;
-          if (sid) registerStaffNames({ [sid]: listSnapshot.staff });
-          if (!merged.openedByStaffName) {
-            merged = { ...merged, openedByStaffName: listSnapshot.staff };
-          }
-          if (!merged.staffName && !merged.cashierName) {
-            merged = { ...merged, staffName: listSnapshot.staff };
-          }
+        if (listSnapshot?.staff && !merged.cashierName && !merged.staffName) {
+          merged = { ...merged, cashierName: listSnapshot.staff, staffName: listSnapshot.staff };
         }
         setTxn(merged);
         return;
@@ -203,7 +174,7 @@ export default function OrderDetailModal({
           amount: listSnapshot.amount,
           total: listSnapshot.amount,
           time: listSnapshot.time,
-          openedByStaffName: listSnapshot.staff,
+          cashierName: listSnapshot.staff,
           staffName: listSnapshot.staff,
           cardName: listSnapshot.cardName,
           cardNumber: listSnapshot.cardNumber,
@@ -327,25 +298,13 @@ export default function OrderDetailModal({
                 <InfoChip
                   icon={<Users size={12} />}
                   label="Opened by"
-                  value={staffLabel({
-                    ...(txn as unknown as Record<string, unknown>),
-                    staffId: txn.openedByStaffId ?? txn.staffId,
-                    staffName: txn.openedByStaffName ?? txn.staffName ?? listSnapshot?.staff,
-                    staffRole: txn.openedByStaffRole ?? txn.staffRole,
-                  })}
+                  value={personName(txn.openedByStaffName)}
                 />
-                {(txn.cashierName || txn.cashierId || (txn.staffName && txn.staffName !== txn.openedByStaffName)) ? (
-                  <InfoChip
-                    icon={<Users size={12} />}
-                    label="Paid by"
-                    value={staffLabel({
-                      ...(txn as unknown as Record<string, unknown>),
-                      staffId: txn.cashierId ?? txn.staffId,
-                      staffName: txn.cashierName ?? txn.staffName,
-                      staffRole: txn.staffRole,
-                    })}
-                  />
-                ) : null}
+                <InfoChip
+                  icon={<Users size={12} />}
+                  label="Closed by"
+                  value={personName(txn.cashierName || txn.staffName)}
+                />
                 <InfoChip icon={<MapPin size={12} />} label="Table" value={shownTable} />
                 {txn.status ? (
                   <InfoChip icon={<Receipt size={12} />} label="Status" value={txn.status} />

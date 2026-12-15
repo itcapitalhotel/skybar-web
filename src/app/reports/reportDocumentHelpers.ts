@@ -9,6 +9,11 @@ import type {
   OrderItem,
 } from '@/lib/api/types';
 
+function reportPersonName(name?: string | null): string {
+  const text = String(name ?? '').trim();
+  return text || '—';
+}
+
 export function formatReportMoney(amount: number): string {
   const n = Number.isFinite(amount) ? amount : 0;
   return `$${n.toFixed(2)}`;
@@ -498,7 +503,11 @@ export interface ReportGridRow {
   cardName: string;
   cardNumber: string;
   status: string;
+  /** Person who opened the table. Blank when that person was not saved. */
+  openedBy: string;
   openedAt: string;
+  /** Person who took payment and closed the check. */
+  closedBy: string;
   closedAt: string;
   paymentId: string;
   /** Sequential order id used by reopen and payment correction. */
@@ -690,7 +699,9 @@ export function buildReportGridRows(
         || d.cardNumber?.trim()
         || '',
       status: 'DONE',
+      openedBy: reportPersonName(d.openedByStaffName),
       openedAt: fmtReportDateTime(d.openedAt),
+      closedBy: reportPersonName(d.cashierName || d.staffName),
       closedAt: fmtReportDateTime(d.closedAt ?? d.time),
       paymentId: d.paymentId,
       orderId: d.orderId ?? '',
@@ -745,7 +756,9 @@ export function buildReportGridRows(
         cardName: isLast ? base.cardName : '',
         cardNumber: isLast ? base.cardNumber : '',
         status: isLast ? base.status : '',
+        openedBy: isLast ? base.openedBy : '',
         openedAt: isLast ? base.openedAt : '',
+        closedBy: isLast ? base.closedBy : '',
         closedAt: isLast ? base.closedAt : '',
       });
     });
@@ -887,7 +900,9 @@ export function buildShopReportCsv(
       'Card Name',
       'Txn',
       'Status',
+      'Opened by',
       'Opening Time',
+      'Closed by',
       'Closing Time',
     ]),
   );
@@ -918,7 +933,9 @@ export function buildShopReportCsv(
         row.cardName,
         row.cardNumber,
         row.status,
+        row.openedBy,
         row.openedAt,
+        row.closedBy,
         row.closedAt,
       ]),
     );

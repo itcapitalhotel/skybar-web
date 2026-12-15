@@ -8,7 +8,7 @@ import type { UserRole } from '@/lib/api/types';
 import { applyVenueRates, loadVenueRates, DEFAULT_VENUE_RATES } from '@/lib/venueRates';
 import { toast } from 'sonner';
 import BilingualItemName from '@/components/BilingualItemName';
-import { ensureStaffNameCache, looksLikeStaffId, resolveStaffDisplay } from '@/lib/staffDisplay';
+import { lookupStaffName } from '@/lib/staffDisplay';
 
 interface OrderPanelProps {
   table: TableData | null;
@@ -93,13 +93,9 @@ export default function OrderPanel({
       return;
     }
     let cancelled = false;
-    const apply = () => {
-      if (cancelled) return;
-      const label = resolveStaffDisplay({ staff });
-      setStaffName(!label || label === '—' || looksLikeStaffId(label) ? '' : label);
-    };
-    apply();
-    void ensureStaffNameCache().then(apply);
+    void lookupStaffName(staff).then((label) => {
+      if (!cancelled) setStaffName(label);
+    });
     return () => {
       cancelled = true;
     };

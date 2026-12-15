@@ -358,12 +358,6 @@ export function normalizeOrderDetailResponse(raw: Record<string, unknown>): Anal
     receiptUrl: str(raw.receiptUrl ?? raw.receipt_url),
   };
 
-  if (orderId && !detail.openedByStaffId && !detail.openedByStaffName) {
-    detail.openedByStaffId = detail.staffId;
-    detail.openedByStaffName = detail.staffName;
-    detail.openedByStaffRole = detail.staffRole;
-  }
-
   return detail;
 }
 
@@ -379,13 +373,27 @@ export function mergeOrderDetailLayers(
   const items = overlay.items?.length ? overlay.items : (base.items ?? []);
   const payments = overlay.payments?.length ? overlay.payments : base.payments;
 
-  const orderOpenerId = coalesceStr(overlay.openedByStaffId, overlay.staffId);
-  const orderOpenerName = coalesceStr(overlay.openedByStaffName, overlay.staffName);
-  const orderOpenerRole = coalesceStr(overlay.openedByStaffRole, overlay.staffRole);
+  const orderOpenerId = coalesceStr(overlay.openedByStaffId, base.openedByStaffId);
+  const orderOpenerName = coalesceStr(overlay.openedByStaffName, base.openedByStaffName);
+  const orderOpenerRole = coalesceStr(overlay.openedByStaffRole, base.openedByStaffRole);
 
-  const payStaffId = coalesceStr(base.cashierId, base.staffId, primaryPaymentStaffId(base, paymentId));
-  const payStaffName = coalesceStr(base.cashierName, base.staffName, primaryPaymentStaffName(base, paymentId));
-  const payStaffRole = coalesceStr(base.staffRole, primaryPaymentStaffRole(base, paymentId));
+  const payStaffId = coalesceStr(
+    overlay.cashierId,
+    base.cashierId,
+    overlay.staffId,
+    base.staffId,
+    primaryPaymentStaffId(overlay, paymentId),
+    primaryPaymentStaffId(base, paymentId),
+  );
+  const payStaffName = coalesceStr(
+    overlay.cashierName,
+    base.cashierName,
+    overlay.staffName,
+    base.staffName,
+    primaryPaymentStaffName(overlay, paymentId),
+    primaryPaymentStaffName(base, paymentId),
+  );
+  const payStaffRole = coalesceStr(overlay.staffRole, base.staffRole, primaryPaymentStaffRole(overlay, paymentId), primaryPaymentStaffRole(base, paymentId));
 
   return {
     ...base,
@@ -422,8 +430,8 @@ export function mergeOrderDetailLayers(
     openedByStaffRole: orderOpenerRole ?? base.openedByStaffRole,
     cashierId: payStaffId,
     cashierName: payStaffName,
-    staffId: payStaffId ?? orderOpenerId,
-    staffName: payStaffName ?? orderOpenerName,
+    staffId: payStaffId,
+    staffName: payStaffName,
     staffRole: payStaffRole ?? orderOpenerRole,
   };
 }

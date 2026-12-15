@@ -24,7 +24,7 @@ import { clearBillDiscount } from '@/lib/billDiscountDraft';
 import { getWsBaseUrl } from '@/lib/api/config';
 import type { TableData as ApiTableData, ZoneData, Booking } from '@/lib/api/types';
 import { applyBookingStatus, localDateString } from '@/lib/bookingTableStatus';
-import { getStaffIdForOrder } from '@/lib/staffDisplay';
+import { ensureStaffNameCache, getStaffIdForOrder } from '@/lib/staffDisplay';
 import { findZone } from '@/lib/zoneResolve';
 import { displayTableLabel } from '@/lib/tableLabels';
 import { LayoutGrid, Plus, PenLine, Map as MapIcon, Users, Layers, RefreshCw, ChevronUp, X } from 'lucide-react';
@@ -448,6 +448,10 @@ export default function FloorMapClient() {
     } catch {
       // WebSocket not available (SSR guard)
     }
+  }, []);
+
+  useEffect(() => {
+    void ensureStaffNameCache();
   }, []);
 
   useEffect(() => {
@@ -1383,6 +1387,7 @@ export default function FloorMapClient() {
         <>
           {(paymentOpen || billCheckOpen) && (
           <PaymentModal
+            key={selectedTable.id}
             isOpen={paymentOpen || billCheckOpen}
             purpose={billCheckOpen ? 'bill-check' : 'payment'}
             onClose={() => { setPaymentOpen(false); setBillCheckOpen(false); }}

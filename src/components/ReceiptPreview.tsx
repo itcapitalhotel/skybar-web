@@ -78,11 +78,10 @@ export default function ReceiptPreview({
         <div className="px-3 py-4 space-y-3">
           <header className="text-center border-b border-dashed border-gray-400 pb-3 space-y-1">
             <img
-              src="/wyndham-grand-logo.png"
-              alt="Wyndham Grand Phnom Penh Capital"
+              src="/le-grand-skybar-logo.png"
+              alt="Le Grand Skybar"
               className="mx-auto w-[92%] h-auto"
             />
-            <p className="font-bold text-[13px] tracking-tight">LeGrand Skybar</p>
             <p className="text-gray-700 text-[10px]">ហោកហៀង កូអិលធីឌី / HOA KHEANG CO., LTD</p>
             <p className="text-gray-600 text-[10px]">ផ្លូវព្រះមុនីវង្ស (៩៣) លេខ ១០៣</p>
             <p className="text-gray-600 text-[10px]">103 Preah Monivong Blvd (93)</p>

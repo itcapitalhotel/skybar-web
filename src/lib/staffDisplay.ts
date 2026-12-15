@@ -2,6 +2,8 @@ import { getAuthUser } from '@/lib/api/config';
 import { staffApi, usersApi } from '@/lib/api/client';
 
 let nameById: Record<string, string> = {};
+let staffListLoaded = false;
+let staffListLoading: Promise<void> | null = null;
 
 /** Staff user id for order/KDS API — backend expects id (e.g. u2), not display name. */
 export function getStaffIdForOrder(): string {
@@ -25,28 +27,70 @@ export function isPlaceholderStaffLabel(value: string | undefined | null): boole
   return !v || v === 'unknown' || v === 'n/a' || v === 'na' || v === '—' || v === '-';
 }
 
+function rememberStaffName(id: string | undefined | null, name: string | undefined | null): void {
+  const key = String(id ?? '').trim();
+  const label = String(name ?? '').trim();
+  if (!key || !label || looksLikeStaffId(label) || isPlaceholderStaffLabel(label)) return;
+  nameById[key] = label;
+  nameById[key.toLowerCase()] = label;
+}
+
+function cachedStaffName(id: string | undefined | null): string {
+  const key = String(id ?? '').trim();
+  if (!key) return '';
+  return nameById[key] || nameById[key.toLowerCase()] || '';
+}
+
+/** Load every staff id → name. A partial cache must not skip the staff list. */
 export async function ensureStaffNameCache(options?: { force?: boolean }): Promise<void> {
-  if (!options?.force && Object.keys(nameById).length > 0) return;
+  if (staffListLoaded && !options?.force) return;
+  if (staffListLoading && !options?.force) {
+    await staffListLoading;
+    return;
+  }
 
-  const merged: Record<string, string> = { ...nameById };
   const me = getAuthUser();
-  if (me?.id && me.name && !looksLikeStaffId(me.name)) merged[me.id] = me.name;
+  rememberStaffName(me?.id, me?.name);
 
-  try {
-    const list = await staffApi.list();
-    for (const s of list) merged[s.id] = s.name;
-  } catch {
-    /* Admin-only — fall back to /users for Manager reports */
-  }
+  staffListLoading = (async () => {
+    let loaded = false;
+    try {
+      const list = await staffApi.list();
+      const rows = Array.isArray(list) ? list : [];
+      for (const row of rows) rememberStaffName(row?.id, row?.name);
+      loaded = rows.length > 0;
+    } catch {
+      /* keep names already remembered */
+    }
 
-  try {
-    const users = await usersApi.list();
-    for (const u of users) merged[u.id] = u.name;
-  } catch {
-    /* keep partial cache */
-  }
+    if (!loaded) {
+      try {
+        const users = await usersApi.list();
+        const rows = Array.isArray(users) ? users : [];
+        for (const row of rows) rememberStaffName(row?.id, row?.name);
+        loaded = rows.length > 0;
+      } catch {
+        /* floor roles may not be allowed to list users */
+      }
+    }
 
-  nameById = merged;
+    staffListLoaded = loaded;
+  })().finally(() => {
+    staffListLoading = null;
+  });
+
+  await staffListLoading;
+}
+
+/** Person's name for a table staff id such as s19. Empty when the name is unknown. */
+export async function lookupStaffName(staff: string | undefined | null): Promise<string> {
+  const raw = String(staff ?? '').trim();
+  if (!raw || isPlaceholderStaffLabel(raw)) return '';
+  if (!looksLikeStaffId(raw)) return raw;
+  const known = cachedStaffName(raw);
+  if (known) return known;
+  await ensureStaffNameCache();
+  return cachedStaffName(raw);
 }
 
 function scalarOrFromStaffObject(
@@ -119,13 +163,14 @@ export function pickStaffFields(raw: Record<string, unknown>): { staffId: string
 export function finalizeStaffDisplay(resolved: string, staffId?: string): string {
   if (resolved && resolved !== '—' && !isPlaceholderStaffLabel(resolved)) return resolved;
   const id = String(staffId ?? '').trim();
-  if (id && nameById[id]) return nameById[id];
+  const named = cachedStaffName(id);
+  if (named) return named;
   if (id && !isPlaceholderStaffLabel(id)) return id;
   return 'Unassigned';
 }
 
 export function registerStaffNames(entries: Record<string, string>): void {
-  nameById = { ...nameById, ...entries };
+  for (const [id, name] of Object.entries(entries)) rememberStaffName(id, name);
 }
 
 /** Resolve staff label from API fields (staffId, staffName, or legacy staff string). */
@@ -145,7 +190,8 @@ export function resolveStaffDisplay(raw: Record<string, unknown>): string {
 
   if (explicit && !isPlaceholderStaffLabel(explicit)) return explicit;
 
-  if (id && nameById[id]) return nameById[id];
+  const named = cachedStaffName(id);
+  if (named) return named;
 
   // If staff is already a human name (not an id), use it
   if (
@@ -157,6 +203,6 @@ export function resolveStaffDisplay(raw: Record<string, unknown>): string {
     return id;
   }
 
-  if (id && !isPlaceholderStaffLabel(id)) return nameById[id] ?? id;
+  if (id && !isPlaceholderStaffLabel(id)) return cachedStaffName(id) || id;
   return '—';
 }

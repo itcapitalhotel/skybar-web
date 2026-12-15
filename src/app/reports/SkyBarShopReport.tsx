@@ -357,7 +357,9 @@ export default function SkyBarShopReport({
                     'Card Name',
                     'Txn',
                     'Status',
+                    'Opened by',
                     'Opening Time',
+                    'Closed by',
                     'Closing Time',
                   ].map((h) => (
                     <th key={h} className={h === 'Items' ? `${th} ${itemCol}` : th}>
@@ -372,13 +374,13 @@ export default function SkyBarShopReport({
               <tbody>
                 {loading ? (
                   <tr>
-                    <td colSpan={onViewOrder ? 24 : 23} className={`${td} text-center py-8 text-gray-500`}>
+                    <td colSpan={onViewOrder ? 26 : 25} className={`${td} text-center py-8 text-gray-500`}>
                       Loading line items…
                     </td>
                   </tr>
                 ) : gridRows.length === 0 ? (
                   <tr>
-                    <td colSpan={onViewOrder ? 24 : 23} className={`${td} text-center py-8 text-gray-500`}>
+                    <td colSpan={onViewOrder ? 26 : 25} className={`${td} text-center py-8 text-gray-500`}>
                       No transactions for the selected range.
                     </td>
                   </tr>
@@ -400,7 +402,7 @@ export default function SkyBarShopReport({
                     <td className={tdNum}>{formatReportMoney(colTotals.tip)}</td>
                     <td className={td} />
                     <td className={tdNum}>{formatReportMoney(colTotals.discount)}</td>
-                    <td className={td} colSpan={onViewOrder ? 7 : 6} />
+                    <td className={td} colSpan={onViewOrder ? 9 : 8} />
                   </tr>
                 ) : null}
               </tbody>
@@ -492,7 +494,9 @@ function ReportGridRowView({
       <td className={`${td} whitespace-nowrap`}>{row.cardName || (row.payment ? '—' : '')}</td>
       <td className={`${td} whitespace-nowrap`}>{row.cardNumber || (row.payment ? '—' : '')}</td>
       <td className={td}>{row.status}</td>
+      <td className={`${td} whitespace-nowrap`}>{row.openedBy}</td>
       <td className={`${td} whitespace-nowrap text-[10px]`}>{row.openedAt}</td>
+      <td className={`${td} whitespace-nowrap`}>{row.closedBy}</td>
       <td className={`${td} whitespace-nowrap text-[10px]`}>{row.closedAt}</td>
       {onViewOrder ? (
         <td className={`${td} text-center print:hidden`}>
