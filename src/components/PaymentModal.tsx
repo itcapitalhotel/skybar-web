@@ -7,8 +7,10 @@ import { menuApi, menuCategoryApi, paymentsApi, receiptsApi } from '@/lib/api/cl
 import { applyVenueRates, loadVenueRates, venueGrossMultiplier, DEFAULT_VENUE_RATES } from '@/lib/venueRates';
 import { billDiscountHasValue, clearBillDiscount, readBillDiscount, writeBillDiscount, type BillDiscountDraft } from '@/lib/billDiscountDraft';
 import { getAuthUser } from '@/lib/api/config';
-import type { PaymentMethod } from '@/lib/api/types';
+import type { EntType, PaymentMethod } from '@/lib/api/types';
 import { formatChangeRiel } from '@/lib/receiptMoney';
+import EntTypePicker from '@/components/EntTypePicker';
+import { FALLBACK_ENT_TYPES, labelForEntType, normalizeEntTypes } from '@/lib/entPayment';
 import {
   aggregateSalesFromLineItems,
   buildMenuCategoryLookup,
@@ -268,6 +270,9 @@ export default function PaymentModal({
   const [cardName, setCardName] = useState<CardBrand>('Visa');
   const [cardNumber, setCardNumber] = useState('');
   const [roomNumber, setRoomNumber] = useState('');
+  const [entType, setEntType] = useState('');
+  const [entTypes, setEntTypes] = useState<EntType[]>(FALLBACK_ENT_TYPES);
+  const [entTypesLoading, setEntTypesLoading] = useState(false);
   const [tip, setTip] = useState('');
   const [discountKinds, setDiscountKinds] = useState<DiscountKind[]>([]);
   const [discountTotal, setDiscountTotal] = useState('');
@@ -304,6 +309,7 @@ export default function PaymentModal({
     setCardName('Visa');
     setCardNumber('');
     setRoomNumber('');
+    setEntType('');
     setTip(draft?.tip ?? '');
     setDiscountKinds((draft?.kinds ?? []) as DiscountKind[]);
     setDiscountTotal(draft?.discountTotal ?? '');
@@ -375,6 +381,23 @@ export default function PaymentModal({
       cancelled = true;
     };
   }, [isOpen, orderLineItems]);
+
+  useEffect(() => {
+    if (!isOpen || !selectedMethods.includes('ent')) return;
+    let cancelled = false;
+    setEntTypesLoading(true);
+    paymentsApi.entTypes()
+      .then((list) => {
+        if (!cancelled) setEntTypes(normalizeEntTypes(list));
+      })
+      .catch(() => {
+        if (!cancelled) setEntTypes(FALLBACK_ENT_TYPES);
+      })
+      .finally(() => {
+        if (!cancelled) setEntTypesLoading(false);
+      });
+    return () => { cancelled = true; };
+  }, [isOpen, selectedMethods]);
 
   const tipAmount = Math.max(0, parseFloat(tip || '0') || 0);
   const billOn = discountKinds.includes('total');
@@ -534,6 +557,10 @@ export default function PaymentModal({
         toast.error('Enter a room number');
         return;
       }
+      if (selectedMethods.includes('ent') && !entType) {
+        toast.error('Select an ENT type: owner, hod, sale_marketing, photography, or jack');
+        return;
+      }
       if (mixedTender && tenderParts.some((t) => t.amount <= 0)) {
         toast.error('Enter how much each method pays. Leave one blank to use the rest.');
         return;
@@ -654,6 +681,7 @@ export default function PaymentModal({
             ...(t.method === 'cash' ? { cashTendered } : {}),
             ...(t.method === 'room' ? { roomNumber: roomNumber.trim() } : {}),
             ...(t.method === 'card' ? { cardName, cardNumber: cardNumber.trim() } : {}),
+            ...(t.method === 'ent' ? { entType } : {}),
           }))
         : undefined;
 
@@ -661,6 +689,7 @@ export default function PaymentModal({
         tableId,
         guestCount: Math.max(1, guestCount),
         method,
+        ...(!mixedTender && method === 'ent' ? { entType } : {}),
         ...(selectedMethods.includes('card') ? { cardName, cardNumber: cardNumber.trim() } : {}),
         subtotal: resolvedSubtotal,
         serviceCharge: resolvedService,
@@ -686,8 +715,10 @@ export default function PaymentModal({
       setSuccess(true);
       setTimeout(() => {
         const methodLabel = mixedTender
-          ? selectedMethods.map((m) => m.toUpperCase()).join(' + ')
-          : method === 'card' ? `${cardName.toUpperCase()} CARD` : method.toUpperCase();
+          ? selectedMethods.map((m) => (m === 'ent' ? labelForEntType(entType, entTypes) : m.toUpperCase())).join(' + ')
+          : method === 'ent'
+            ? labelForEntType(entType, entTypes)
+            : method === 'card' ? `${cardName.toUpperCase()} CARD` : method.toUpperCase();
         const changeNote = result.change && result.change > 0
           ? ` · change $${Number(result.change).toFixed(2)} (${formatChangeRiel(Number(result.change))})`
           : '';
@@ -940,7 +971,7 @@ export default function PaymentModal({
             </div>
             {mixedTender ? (
               <p className={`text-[11px] mb-3 font-medium ${Math.abs(tenderRemaining) > 0.02 ? 'text-rose-400' : 'text-emerald-400'}`}>
-                {tenderParts.map((t) => `${t.method === 'ent' ? 'ENT' : t.method === 'qr' ? 'QR' : t.method === 'room' ? 'Room' : t.method[0].toUpperCase() + t.method.slice(1)} $${t.amount.toFixed(2)}`).join(' + ')}
+                {tenderParts.map((t) => `${t.method === 'ent' ? labelForEntType(entType, entTypes) : t.method === 'qr' ? 'QR' : t.method === 'room' ? 'Room' : t.method[0].toUpperCase() + t.method.slice(1)} $${t.amount.toFixed(2)}`).join(' + ')}
                 {Math.abs(tenderRemaining) > 0.02
                   ? ` · still need $${Math.abs(tenderRemaining).toFixed(2)}`
                   : ' · ready to post'}
@@ -1119,9 +1150,9 @@ export default function PaymentModal({
             )}
 
             {selectedMethods.includes('ent') && (
-              <div className="mb-4 md:mb-5 fade-in">
+              <div className="mb-4 md:mb-5 fade-in space-y-3">
                 {mixedTender && (
-                  <div className="w-full mb-2">
+                  <div className="w-full">
                     <label className="text-xs text-muted-foreground block mb-1.5 font-medium">ENT amount</label>
                     <div className="relative">
                       <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground text-sm">$</span>
@@ -1138,7 +1169,12 @@ export default function PaymentModal({
                     </div>
                   </div>
                 )}
-                <p className="text-xs text-muted-foreground text-center">Entertainment account</p>
+                <EntTypePicker
+                  types={entTypes}
+                  value={entType}
+                  onChange={setEntType}
+                  loading={entTypesLoading}
+                />
               </div>
             )}
             </>
@@ -1156,6 +1192,7 @@ export default function PaymentModal({
                 processing
                 || (!billCheck && !cardReady)
                 || (!billCheck && selectedMethods.includes('room') && !roomNumber.trim())
+                || (!billCheck && selectedMethods.includes('ent') && !entType)
                 || (!billCheck && selectedMethods.includes('cash') && cashChange < -0.009)
               }
               className="w-full btn-primary rounded-xl py-3 md:py-3.5 font-semibold text-sm flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"

@@ -10,6 +10,7 @@ import {
   type ShiftSummary, type RecentTransaction, type HourlyRevenue,
 } from '@/app/shift-cash-split-bill/components/shiftData';
 import { visibleTableLabel } from '@/lib/tableName';
+import { isEntMethod } from '@/lib/entPayment';
 
 const METHOD_COLORS: Record<string, string> = {
   Cash: 'text-emerald-400 bg-emerald-500/15 border-emerald-500/25',
@@ -26,6 +27,12 @@ const METHOD_ICONS: Record<string, React.ReactNode> = {
   Room: <BedDouble size={13} />,
   ENT: <Ticket size={13} />,
 };
+
+function methodTone(method: string): string {
+  if (isEntMethod(method)) return 'ENT';
+  if (METHOD_COLORS[method]) return method;
+  return method;
+}
 
 export default function CloseShiftReportPage() {
   const [lockOpen, setLockOpen] = useState(false);
@@ -326,8 +333,8 @@ export default function CloseShiftReportPage() {
                     <td className="py-2 px-3 font-medium text-foreground">{visibleTableLabel(txn.tableLabel) || '—'}</td>
                     <td className="py-2 px-3 text-muted-foreground">{txn.staff}</td>
                     <td className="py-2 px-3">
-                      <span className={`flex items-center gap-1 px-1.5 py-0.5 rounded-full border text-[10px] font-medium w-fit ${METHOD_COLORS[txn.method]}`}>
-                        {METHOD_ICONS[txn.method]}
+                      <span className={`flex items-center gap-1 px-1.5 py-0.5 rounded-full border text-[10px] font-medium w-fit ${METHOD_COLORS[methodTone(txn.method)] ?? METHOD_COLORS.ENT}`}>
+                        {METHOD_ICONS[methodTone(txn.method)] ?? METHOD_ICONS.ENT}
                         {txn.method}
                       </span>
                     </td>

@@ -19,9 +19,12 @@ interface GuestInfoModalProps {
   initialNote?: string;
   /** Guest name from the booking, shown under the table label. */
   guestName?: string;
+  /** Occupied tables: only change party size. */
+  variant?: 'seat' | 'add-guests';
 }
 
-export default function GuestInfoModal({ table, onClose, onConfirm, zones: zonesProp, initialGuests, initialNote, guestName }: GuestInfoModalProps) {
+export default function GuestInfoModal({ table, onClose, onConfirm, zones: zonesProp, initialGuests, initialNote, guestName, variant = 'seat' }: GuestInfoModalProps) {
+  const addGuests = variant === 'add-guests';
   const startingGuests = initialGuests && initialGuests > 0
     ? initialGuests
     : table.guests > 0
@@ -37,6 +40,7 @@ export default function GuestInfoModal({ table, onClose, onConfirm, zones: zones
   const [orderTypeId, setOrderTypeId] = useState(table.orderTypeId || 'in-house');
 
   useEffect(() => {
+    if (addGuests) return;
     if (zonesProp && zonesProp.length > 0) {
       setZones(zonesProp);
       return;
@@ -50,9 +54,10 @@ export default function GuestInfoModal({ table, onClose, onConfirm, zones: zones
         if (!cancelled) setZones([]);
       });
     return () => { cancelled = true; };
-  }, [zonesProp, table.id]);
+  }, [addGuests, zonesProp, table.id]);
 
   useEffect(() => {
+    if (addGuests) return;
     let cancelled = false;
     orderTypesApi.list()
       .then((list) => {
@@ -66,7 +71,7 @@ export default function GuestInfoModal({ table, onClose, onConfirm, zones: zones
       })
       .catch(() => { /* keep In House and Walk In */ });
     return () => { cancelled = true; };
-  }, [table.id]);
+  }, [addGuests, table.id]);
 
   const decrement = () => setGuestCount(prev => Math.max(1, prev - 1));
   const increment = () => setGuestCount(prev => prev + 1);
@@ -86,11 +91,14 @@ export default function GuestInfoModal({ table, onClose, onConfirm, zones: zones
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-4 border-b border-border">
           <div>
-            <h2 className="text-base font-bold text-foreground">Table {table.label}</h2>
+            <h2 className="text-base font-bold text-foreground">
+              {addGuests ? 'Add guests' : `Table ${table.label}`}
+            </h2>
             <p className="text-xs text-muted-foreground mt-0.5">
-              {guestName ? `${guestName} · ` : ''}
-              {zoneLabel}
-              {table.minSpend ? ` · $${table.minSpend} min spend` : ''}
+              {addGuests ? `Table ${table.label} · currently ${table.guests} guest${table.guests === 1 ? '' : 's'}` : ''}
+              {!addGuests && guestName ? `${guestName} · ` : ''}
+              {!addGuests ? zoneLabel : ''}
+              {!addGuests && table.minSpend ? ` · $${table.minSpend} min spend` : ''}
             </p>
           </div>
           <button
@@ -130,6 +138,7 @@ export default function GuestInfoModal({ table, onClose, onConfirm, zones: zones
             </div>
           </div>
 
+          {!addGuests && (
           <div>
             <label className="text-xs font-medium text-muted-foreground mb-2 flex items-center gap-1.5">
               <ClipboardList size={12} />
@@ -155,8 +164,10 @@ export default function GuestInfoModal({ table, onClose, onConfirm, zones: zones
               })}
             </div>
           </div>
+          )}
 
           {/* Table Note */}
+          {!addGuests && (
           <div>
             <label className="text-xs font-medium text-muted-foreground mb-2 flex items-center gap-1.5">
               <FileText size={12} />
@@ -170,6 +181,7 @@ export default function GuestInfoModal({ table, onClose, onConfirm, zones: zones
               className="mt-2 w-full rounded-xl border border-border bg-muted/20 px-3 py-2.5 text-sm text-foreground placeholder:text-muted-foreground/50 focus:outline-none focus:border-primary/40 resize-none"
             />
           </div>
+          )}
         </div>
 
         {/* Footer */}
@@ -179,8 +191,8 @@ export default function GuestInfoModal({ table, onClose, onConfirm, zones: zones
             onClick={handleConfirm}
             className="w-full btn-primary rounded-xl py-3 font-semibold text-sm flex items-center justify-center gap-2"
           >
-            Continue to Menu
-            <ArrowRight size={16} />
+            {addGuests ? 'Save guests' : 'Continue to Menu'}
+            {!addGuests && <ArrowRight size={16} />}
           </button>
         </div>
       </div>

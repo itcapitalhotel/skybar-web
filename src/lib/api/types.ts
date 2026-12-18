@@ -488,6 +488,7 @@ export interface UpdateOrderItemRequest {
 /** PATCH /orders/{orderId} — send only the fields that change. The order stays paid. */
 export interface UpdateClosedOrderRequest {
   method?: 'cash' | 'card' | 'qr' | 'room' | 'ent';
+  entType?: EntTypeId;
   cardName?: string | null;
   cardNumber?: string | null;
   tip?: number | null;
@@ -598,11 +599,19 @@ export interface MenuItem {
 
 // ── Payments ──────────────────────────────────────────────────────────────────
 export type PaymentMethod = 'cash' | 'card' | 'qr' | 'room' | 'ent';
+export type EntTypeId = 'owner' | 'hod' | 'sale_marketing' | 'photography' | 'jack' | string;
+
+export interface EntType {
+  id: EntTypeId;
+  label: string;
+}
 
 export interface ProcessPaymentRequest {
   tableId: string;
   guestCount?: number;
   method: PaymentMethod;
+  /** Required when method is `ent`. Omit for cash / card / qr / room. */
+  entType?: EntTypeId;
   /** Card brand when method is card — e.g. Visa, Amex, Master, Union */
   cardName?: string | null;
   /** Terminal / approval transaction reference when method is card */
@@ -644,6 +653,8 @@ export interface ProcessPaymentRequest {
 
 export interface PaymentTender {
   method: PaymentMethod;
+  /** Required on an ENT tender row. */
+  entType?: EntTypeId;
   /** Portion of the bill paid with this method */
   amount: number;
   /** Cash handed over (cash only). Change = cashTendered − amount. */
@@ -667,6 +678,8 @@ export interface ProcessPaymentResponse {
   orderId?: string;
   tableId: string;
   method: PaymentMethod;
+  entType?: EntTypeId;
+  methodLabel?: string;
   total: number;
   change: number;
   receiptUrl: string;
@@ -684,6 +697,16 @@ export interface ProcessPaymentResponse {
   tableLabel?: string;
   zoneLabel?: string;
   discount?: number;
+  discountTotal?: number | null;
+  discountFood?: number | null;
+  discountDrink?: number | null;
+  discountItems?: number | null;
+  discountTotalPercent?: number | null;
+  discountFoodPercent?: number | null;
+  discountDrinkPercent?: number | null;
+  discountTotalPercentAmount?: number | null;
+  discountFoodPercentAmount?: number | null;
+  discountDrinkPercentAmount?: number | null;
   subtotal?: number;
   serviceCharge?: number;
   vat?: number;
@@ -793,6 +816,8 @@ export interface SplitPaymentLine {
   /** Required — each split must include at least one order line id */
   itemIds: string[];
   method: PaymentMethod;
+  /** Required when this guest pays with ENT (single method). */
+  entType?: EntTypeId;
   /** Final charge (backend stores service/VAT as 0 on splits; amount is treated as final) */
   amount: number;
   cashTendered?: number | null;
@@ -824,6 +849,8 @@ export interface SplitPaymentResponse {
     guestLabel: string;
     amount: number;
     method: PaymentMethod;
+    entType?: EntTypeId;
+    methodLabel?: string;
     closedAt?: string;
     cardName?: string | null;
     cardNumber?: string | null;
@@ -890,7 +917,7 @@ export interface RecentTransaction {
   tableId?: string;
   tableLabel: string;
   amount: number;
-  method: 'Cash' | 'Card' | 'QR' | 'Room' | 'ENT';
+  method: 'Cash' | 'Card' | 'QR' | 'Room' | 'ENT' | string;
   time: string;
   staff: string;
   items?: number;
@@ -940,6 +967,8 @@ export interface PaymentBreakdown {
   color?: string;
   /** cash | card | qr | room | ent */
   method?: string;
+  /** ENT subtype. Null on the aggregate ENT row. */
+  entType?: string | null;
   /** Visa / Amex / Master / Union when method is card */
   cardName?: string | null;
 }
@@ -1090,6 +1119,8 @@ export interface AnalyticsTransaction {
   zone?: string;
   amount: number;
   method: 'Cash' | 'Card' | 'QR' | 'Room' | string;
+  entType?: string | null;
+  methodLabel?: string;
   /** Close / pay time — same as closedAt when backend sends it */
   time: string;
   openedAt?: string;
@@ -1111,6 +1142,8 @@ export interface AnalyticsTransaction {
 export interface AnalyticsTransactionSplitPart {
   guestLabel: string;
   method: string;
+  entType?: string | null;
+  methodLabel?: string;
   amount: number;
   itemIds?: string[];
   paymentId?: string;
@@ -1186,6 +1219,8 @@ export interface AnalyticsTransactionDetail {
   orderTypeName?: string;
   type?: string;
   method: string;
+  entType?: string | null;
+  methodLabel?: string;
   amount: number;
   total?: number;
   subtotal?: number;
@@ -1249,6 +1284,8 @@ export interface OrderDetailsPayment {
   type?: string;
   guestLabel?: string;
   method: string;
+  entType?: string | null;
+  methodLabel?: string;
   amount: number;
   /** Display time — prefers closedAt */
   time: string;
@@ -1298,6 +1335,8 @@ export interface OrderDetailsResponse {
   staffRole?: string;
   paymentId?: string;
   method?: string;
+  entType?: string | null;
+  methodLabel?: string;
   roomNumber?: string | null;
   cardName?: string | null;
   cardNumber?: string | null;

@@ -187,7 +187,7 @@ export function ReceiptLayoutReviewer({
     <div className="space-y-4">
       <div className="rounded-xl border border-border bg-muted/20 p-4 space-y-3">
         <p className="text-xs text-muted-foreground leading-relaxed">
-          Choose a ticket to review. Guest checks use the header and footer above. Kitchen, cancel, and table-move tickets follow the kitchen tape.
+          Choose a ticket to review. Bill check and paid receipt include the same discount lines as print (total, food, drink, items, and %). Kitchen, cancel, and table-move tickets follow the kitchen tape.
         </p>
         <div className="flex flex-wrap gap-2">
           {TICKETS.map((item) => (

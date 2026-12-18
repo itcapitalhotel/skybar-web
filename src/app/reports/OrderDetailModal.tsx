@@ -8,6 +8,7 @@ import {
 import { analyticsApi, ordersApi, paymentsApi } from '@/lib/api/client';
 import { formatChangeRiel } from '@/lib/receiptMoney';
 import { visibleTableLabel } from '@/lib/tableName';
+import { entDisplayLabel, isEntMethod } from '@/lib/entPayment';
 import { mergeOrderDetailLayers, normalizeOrderDetailResponse } from '@/lib/api/paymentDetailMapper';
 import type {
   AnalyticsTransactionDetail,
@@ -32,9 +33,11 @@ function fmtWhen(iso?: string): string {
   }
 }
 
-function payName(method?: string | null): string {
+function payName(method?: string | null, entType?: string | null, methodLabel?: string | null): string {
+  if (isEntMethod(method) || entType || isEntMethod(methodLabel)) {
+    return entDisplayLabel(methodLabel || method, entType);
+  }
   const m = (method ?? '').trim().toLowerCase();
-  if (m === 'ent' || m === 'entertainment') return 'ENT';
   if (m.includes('qr')) return 'QR';
   if (m.includes('room')) return 'Room';
   if (m.includes('cash')) return 'Cash';
@@ -47,7 +50,9 @@ function paymentMethodLabel(txn: AnalyticsTransactionDetail): string {
   if ((m.includes('room') || m === 'room') && txn.roomNumber) {
     return `Room ${txn.roomNumber}`;
   }
-  if (m === 'ent' || m === 'entertainment') return 'ENT';
+  if (isEntMethod(txn.method) || txn.entType || isEntMethod(txn.methodLabel)) {
+    return entDisplayLabel(txn.methodLabel || txn.method, txn.entType);
+  }
   if (m.includes('qr')) return 'QR';
   if (m.includes('cash')) return 'Cash';
   if (m.includes('card')) {
@@ -291,7 +296,7 @@ export default function OrderDetailModal({
                   icon={<CreditCard size={12} />}
                   label="Payment"
                   value={payments.length > 1
-                    ? payments.map((p) => `${payName(p.method)}${p.method?.toLowerCase().includes('card') ? cardDetailSuffix(p.cardName, p.cardNumber) : ''} $${Number(p.amount).toFixed(2)}`).join(' · ')
+                    ? payments.map((p) => `${payName(p.method, p.entType, p.methodLabel)}${p.method?.toLowerCase().includes('card') ? cardDetailSuffix(p.cardName, p.cardNumber) : ''} $${Number(p.amount).toFixed(2)}`).join(' · ')
                     : `${paymentMethodLabel(txn)} · $${displayTotal.toFixed(2)}`}
                 />
                 <InfoChip icon={<Clock size={12} />} label="Closed at" value={fmtWhen(txn.closedAt ?? txn.time)} />
@@ -393,7 +398,7 @@ export default function OrderDetailModal({
                         <div className="flex flex-wrap justify-between gap-x-3 gap-y-1">
                           <span className="font-semibold text-foreground break-words">
                             {p.guestLabel ? `${p.guestLabel} · ` : `Payment ${index + 1} · `}
-                            {payName(p.method)}{p.method?.toLowerCase().includes('card') ? cardDetailSuffix(p.cardName, p.cardNumber) : ''}
+                            {payName(p.method, p.entType, p.methodLabel)}{p.method?.toLowerCase().includes('card') ? cardDetailSuffix(p.cardName, p.cardNumber) : ''}
                           </span>
                           <span className="font-bold tabular-nums">${Number(p.amount).toFixed(2)}</span>
                         </div>
@@ -643,11 +648,8 @@ function MergeRecordRow({ record }: { record: OrderMergeRecord }) {
   );
 }
 
-function formatPayMethod(method?: string): string {
-  if (!method) return '—';
-  const m = method.trim();
-  if (!m) return '—';
-  return m.charAt(0).toUpperCase() + m.slice(1).toLowerCase();
+function formatPayMethod(method?: string, entType?: string | null, methodLabel?: string | null): string {
+  return payName(method, entType, methodLabel);
 }
 
 function SplitSessionRow({
@@ -680,7 +682,11 @@ function SplitSessionRow({
             const pay = payments.find(p => p.paymentId === id);
             const legacy = legacyParts?.[idx];
             const guest = pay?.guestLabel ?? legacy?.guestLabel ?? `Guest ${idx + 1}`;
-            const method = formatPayMethod(pay?.method ?? legacy?.method);
+            const method = formatPayMethod(
+              pay?.method ?? legacy?.method,
+              pay?.entType ?? legacy?.entType,
+              pay?.methodLabel ?? legacy?.methodLabel,
+            );
             const cardBits = cardDetailSuffix(
               pay?.cardName ?? legacy?.cardName,
               pay?.cardNumber ?? legacy?.cardNumber,
@@ -707,7 +713,7 @@ function SplitSessionRow({
             <li key={`legacy-part-${idx}`} className="flex justify-between gap-2 text-sm">
               <span className="font-medium">{part.guestLabel}</span>
               <span className="text-muted-foreground">
-                {formatPayMethod(part.method)}{cardDetailSuffix(part.cardName, part.cardNumber)}
+                {formatPayMethod(part.method, part.entType, part.methodLabel)}{cardDetailSuffix(part.cardName, part.cardNumber)}
               </span>
               <span className="font-semibold tabular-nums">${Number(part.amount).toFixed(2)}</span>
             </li>
@@ -723,7 +729,7 @@ function LegacySplitPartRow({ part }: { part: AnalyticsTransactionSplitPart }) {
     <div className="flex justify-between gap-2">
       <span>{part.guestLabel}</span>
       <span className="text-muted-foreground">
-        {part.method}{cardDetailSuffix(part.cardName, part.cardNumber)}
+        {payName(part.method, part.entType, part.methodLabel)}{cardDetailSuffix(part.cardName, part.cardNumber)}
       </span>
       <span className="font-semibold">${Number(part.amount).toFixed(2)}</span>
     </div>

@@ -12,12 +12,24 @@ import { analyticsApi, configApi, dashboardApi, zonesApi } from '@/lib/api/clien
 import type {
   AnalyticsQueryParams,
   AnalyticsRevenueSeriesPoint,
+  AnalyticsTransactionDetail,
   AnalyticsZoneRevenue,
   DashboardSummary,
   PaymentBreakdown,
   ZoneData,
 } from '@/lib/api/types';
 import { findZone } from '@/lib/zoneResolve';
+import { isEntMethod } from '@/lib/entPayment';
+import { DEFAULT_REPORT_RATES, type ReportRates } from '@/app/reports/reportDocumentHelpers';
+import {
+  filterChecksByOpenedRange,
+  itemsFromChecks,
+  kpisFromChecks,
+  paymentsFromChecks,
+  seriesFromChecks,
+  staffFromChecks,
+  zonesFromChecks,
+} from '@/app/analytics/fromCheckDetails';
 import {
   Bar,
   BarChart,
@@ -400,12 +412,16 @@ function axisTickInterval(count: number): number | 'preserveStartEnd' {
 }
 
 function colorizePayments(rows: PaymentBreakdown[] | undefined): PaymentBreakdown[] {
-  return (rows ?? [])
+  const list = rows ?? [];
+  const hasEntTypes = list.some((p) => Boolean(p.entType));
+  return list
+    .filter((p) => !(hasEntTypes && (p.method ?? '').toLowerCase() === 'ent' && !p.entType))
     .map((p, i) => ({
       name: String(p.name || 'Other'),
       value: Number(p.value) || 0,
       color: p.color || PAYMENT_COLORS[i % PAYMENT_COLORS.length],
       method: p.method,
+      entType: p.entType ?? null,
       cardName: p.cardName ?? null,
     }))
     .sort((a, b) => b.value - a.value);
@@ -591,8 +607,6 @@ export default function AnalyticsPage() {
   const [totalOrders, setTotalOrders] = useState(0);
   const [avgOrderValue, setAvgOrderValue] = useState(0);
   const [totalCovers, setTotalCovers] = useState(0);
-  const [chartData, setChartData] = useState<RevenuePoint[]>([]);
-  const [zoneSeriesRaw, setZoneSeriesRaw] = useState<AnalyticsRevenueSeriesPoint[]>([]);
   const [topItems, setTopItems] = useState<TopItem[]>([]);
   const [turnover, setTurnover] = useState<TableTurnover[]>([]);
   const [staffPerf, setStaffPerf] = useState<StaffPerformance[]>([]);
@@ -601,12 +615,40 @@ export default function AnalyticsPage() {
   const [zoneRevenue, setZoneRevenue] = useState<ZoneRevenueRow[]>([]);
   const [zoneOptions, setZoneOptions] = useState<Array<{ zoneId: string; zone: string; color: string }>>([]);
   const [paymentBreakdown, setPaymentBreakdown] = useState<PaymentBreakdown[]>([]);
+  const [paymentCountedTotal, setPaymentCountedTotal] = useState(0);
+  const [entShown, setEntShown] = useState(false);
+  const [checks, setChecks] = useState<AnalyticsTransactionDetail[]>([]);
+  const [venueRates, setVenueRates] = useState<ReportRates>(DEFAULT_REPORT_RATES);
+  const [apiChartData, setApiChartData] = useState<RevenuePoint[]>([]);
+  const [apiZoneSeriesRaw, setApiZoneSeriesRaw] = useState<AnalyticsRevenueSeriesPoint[]>([]);
   const [selectedZone, setSelectedZone] = useState<string>('all');
   const zonesRef = useRef<ZoneData[]>([]);
+  const checksRef = useRef<AnalyticsTransactionDetail[]>([]);
+  checksRef.current = checks;
 
   const viewCopy = granularityCopy(granularity);
   const zoneViewCopy = granularityCopy(zoneGranularity);
+  const chartFromChecks = checks.length > 0
+    ? mapSeriesToChart(seriesFromChecks(checks, granularity, timezone, venueRates, zonesRef.current), granularity, timezone)
+    : apiChartData;
+  const zoneSeriesFromChecks = checks.length > 0
+    ? seriesFromChecks(checks, zoneGranularity, timezone, venueRates, zonesRef.current)
+    : apiZoneSeriesRaw;
+  const zoneSeriesRaw = selectedZone === 'all' || checks.length === 0
+    ? zoneSeriesFromChecks
+    : zoneSeriesFromChecks
+      .map((point) => {
+        const zone = point.byZone?.find((row) => row.zoneId === selectedZone);
+        return {
+          ...point,
+          revenue: zone?.revenue ?? 0,
+          orders: zone?.orders ?? 0,
+          byZone: zone ? [zone] : [],
+        };
+      })
+      .filter((point) => point.revenue > 0 || point.orders > 0);
 
+  const chartData = chartFromChecks;
   const peakPoint = chartData.length > 0
     ? chartData.reduce((a, h) => (h.revenue > a.revenue ? h : a), chartData[0])
     : { key: '-', label: '—', fullLabel: '—', revenue: 0, orders: 0 };
@@ -647,7 +689,8 @@ export default function AnalyticsPage() {
     selectedZone === 'all'
       ? zoneRevenue.reduce((s, z) => s + z.orders, 0)
       : zoneRevenue.find((z) => z.zoneId === selectedZone)?.orders ?? 0;
-  const totalPayments = paymentBreakdown.reduce((s, p) => s + (Number(p.value) || 0), 0);
+  const totalPayments = paymentCountedTotal;
+  const piePayments = paymentBreakdown.filter((p) => !isEntMethod(p.method) && !isEntMethod(p.name) && Number(p.value) > 0);
   const maxZoneRevenue = Math.max(1, ...zoneRevenue.map((z) => z.revenue));
   const selectedZoneColor =
     selectedZone === 'all'
@@ -692,8 +735,15 @@ export default function AnalyticsPage() {
       color: '#f59e0b',
     })));
 
-    const payments = colorizePayments(data.paymentBreakdown);
-    setPaymentBreakdown(payments);
+    const pay = paymentsFromChecks([], colorizePayments(data.paymentBreakdown), PAYMENT_COLORS);
+    setPaymentBreakdown(pay.rows);
+    setPaymentCountedTotal(pay.countedTotal);
+    setEntShown(pay.entShown);
+    setTotalRevenue(Math.max(0, (Number(data.totalRevenue) || 0) - (
+      pay.rows
+        .filter((row) => isEntMethod(row.method) || isEntMethod(row.name))
+        .reduce((sum, row) => sum + (Number(row.value) || 0), 0)
+    )));
 
     const zRows = mapZoneRevenueRows(data.zoneRevenue, zones);
     setZoneRevenue(zRows);
@@ -723,13 +773,14 @@ export default function AnalyticsPage() {
     }
   }, []);
 
-  /** Total KPIs + total chart + summary panels (payments, zones list, staff, items). */
+  /** Same check-details source as Reports, so totals match and ENT is shown but not counted. */
   const fetchTotalAnalytics = async (
     nextPreset: DatePreset,
     from: string,
     to: string,
     nextGranularity: RevenueGranularity,
     tz: string,
+    rates: ReportRates = venueRates,
   ) => {
     setLoading(true);
     try {
@@ -737,17 +788,69 @@ export default function AnalyticsPage() {
       const seriesQuery = buildQuery(nextPreset, from, to, tz, {
         granularity: toApiGranularity(nextGranularity),
       });
+      const fetchTo = addCalendarDays(to, 1);
+      const reportQuery = { range: 'custom' as const, from, to: fetchTo, timezone: tz };
 
-      const [zones, summary, series, pay, zr] = await Promise.all([
+      const [zones, details, breakdown, summary, series, zr] = await Promise.all([
         loadZones(),
-        analyticsApi.summary(query),
+        analyticsApi.checkDetails(reportQuery).catch(() => [] as AnalyticsTransactionDetail[]),
+        analyticsApi.paymentBreakdown(reportQuery).catch(() => [] as PaymentBreakdown[]),
+        analyticsApi.summary(query).catch(() => null),
         analyticsApi.revenueSeries(seriesQuery).catch(() => [] as AnalyticsRevenueSeriesPoint[]),
-        analyticsApi.paymentBreakdown(query).catch(() => [] as PaymentBreakdown[]),
         analyticsApi.zoneRevenue(query).catch(() => [] as AnalyticsZoneRevenue[]),
       ]);
 
+      const scoped = filterChecksByOpenedRange(details, from, to, tz);
+      if (scoped.length > 0) {
+        setChecks(scoped);
+        const kpis = kpisFromChecks(scoped, rates);
+        setTotalRevenue(kpis.totalRevenue);
+        setTotalOrders(kpis.totalOrders);
+        setAvgOrderValue(kpis.avgOrderValue);
+        setTotalCovers(kpis.totalCovers);
+
+        const pay = paymentsFromChecks(scoped, undefined, PAYMENT_COLORS);
+        setPaymentBreakdown(pay.rows);
+        setPaymentCountedTotal(pay.countedTotal);
+        setEntShown(pay.entShown);
+
+        const zRows = zonesFromChecks(scoped, zones, rates, FALLBACK_ZONE_COLORS);
+        setZoneRevenue(zRows);
+        setZoneOptions(zRows.map((z) => ({ zoneId: z.zoneId, zone: z.zone, color: z.color })));
+        setSelectedZone((prev) => {
+          if (prev === 'all') return prev;
+          if (zRows.some((z) => z.zoneId === prev)) return prev;
+          return 'all';
+        });
+
+        setTopItems(itemsFromChecks(scoped));
+        setStaffPerf(staffFromChecks(scoped, rates).map((s) => ({
+          ...s,
+          avatar: '',
+          color: '#f59e0b',
+        })));
+
+        setTurnover((summary?.tableTurnover ?? []).map((t) => {
+          const matched = findZone(zones, t.zoneId) || findZone(zones, t.zone);
+          const zoneId = t.zoneId || matched?.id;
+          const fromChecks = zRows.find((z) => z.zoneId === zoneId || z.zone === (matched?.label || t.zone));
+          return {
+            zoneId,
+            zone: matched?.label || t.zone,
+            avgMinutes: Number(t.avgMinutes) || 0,
+            turns: Number(t.turns) || 0,
+            revenue: fromChecks?.revenue ?? 0,
+            color: matched?.color || '#06b6d4',
+          };
+        }));
+        setApiChartData([]);
+        setApiZoneSeriesRaw([]);
+        return;
+      }
+
+      setChecks([]);
       let seriesRows = series ?? [];
-      if (seriesRows.length === 0 && nextGranularity === 'hourly') {
+      if (seriesRows.length === 0 && nextGranularity === 'hourly' && summary) {
         seriesRows = (summary.hourlyRevenue ?? []).map((h) => ({
           key: String(h.hour),
           label: String(h.hour),
@@ -756,24 +859,29 @@ export default function AnalyticsPage() {
           byZone: [],
         }));
       }
-
-      applySummaryPanels(summary, zones);
-      setChartData(mapSeriesToChart(seriesRows, nextGranularity, tz));
-
-      if (!(summary.paymentBreakdown?.length) && pay.length) {
-        setPaymentBreakdown(colorizePayments(pay));
+      setApiChartData(mapSeriesToChart(seriesRows, nextGranularity, tz));
+      if (summary) applySummaryPanels(summary, zones);
+      if (breakdown.length) {
+        const pay = paymentsFromChecks([], breakdown, PAYMENT_COLORS);
+        setPaymentBreakdown(pay.rows);
+        setPaymentCountedTotal(pay.countedTotal);
+        setEntShown(pay.entShown);
       }
-      if (!(summary.zoneRevenue?.length) && zr.length) {
+      if (!(summary?.zoneRevenue?.length) && zr.length) {
         const zRows = mapZoneRevenueRows(zr, zones);
         setZoneRevenue(zRows);
         setZoneOptions(zRows.map((z) => ({ zoneId: z.zoneId, zone: z.zone, color: z.color })));
       }
     } catch {
-      setChartData([]);
+      setChecks([]);
+      setApiChartData([]);
+      setApiZoneSeriesRaw([]);
       setTopItems([]);
       setTurnover([]);
       setStaffPerf([]);
       setPaymentBreakdown([]);
+      setPaymentCountedTotal(0);
+      setEntShown(false);
       setZoneRevenue([]);
       setTotalRevenue(0);
       setTotalOrders(0);
@@ -784,7 +892,7 @@ export default function AnalyticsPage() {
     }
   };
 
-  /** Zone time series — same from/to/timezone as Total. */
+  /** Zone time series — same from/to/timezone as Total. Unused when check details loaded. */
   const fetchZoneAnalytics = async (
     nextPreset: DatePreset,
     from: string,
@@ -793,6 +901,10 @@ export default function AnalyticsPage() {
     tz: string,
     zoneId: string,
   ) => {
+    if (checksRef.current.length > 0) {
+      setZoneLoading(false);
+      return;
+    }
     setZoneLoading(true);
     try {
       const seriesQuery = buildQuery(nextPreset, from, to, tz, {
@@ -800,9 +912,9 @@ export default function AnalyticsPage() {
         ...(zoneId !== 'all' ? { zoneId } : {}),
       });
       const series = await analyticsApi.revenueSeries(seriesQuery).catch(() => [] as AnalyticsRevenueSeriesPoint[]);
-      setZoneSeriesRaw(series ?? []);
+      setApiZoneSeriesRaw(series ?? []);
     } catch {
-      setZoneSeriesRaw([]);
+      setApiZoneSeriesRaw([]);
     } finally {
       setZoneLoading(false);
     }
@@ -858,17 +970,25 @@ export default function AnalyticsPage() {
     let cancelled = false;
     (async () => {
       let tz = DEFAULT_TIMEZONE;
+      let rates = DEFAULT_REPORT_RATES;
       try {
         const cfg = await configApi.get();
         if (cfg?.timezone) tz = String(cfg.timezone);
+        const sc = Number(cfg?.serviceCharge);
+        const vat = Number(cfg?.vatRate);
+        rates = {
+          serviceChargePercent: Number.isFinite(sc) ? sc : DEFAULT_REPORT_RATES.serviceChargePercent,
+          vatPercent: Number.isFinite(vat) ? vat : DEFAULT_REPORT_RATES.vatPercent,
+        };
       } catch {
         /* keep default */
       }
       if (cancelled) return;
       setTimezone(tz);
+      setVenueRates(rates);
       const today = venueTodayRange(tz);
       setPickerRange(today);
-      void fetchTotalAnalytics('today', today.from, today.to, 'hourly', tz);
+      void fetchTotalAnalytics('today', today.from, today.to, 'hourly', tz, rates);
       void fetchZoneAnalytics('today', today.from, today.to, 'hourly', tz, 'all');
       void fetchDashboard();
     })();
@@ -949,7 +1069,7 @@ export default function AnalyticsPage() {
         {/* KPI Cards — from summary totals */}
         <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
           {[
-            { label: 'Total Revenue', value: money(totalRevenue), sub: `${totalOrders} closed checks`, icon: <DollarSign size={16} />, color: '#06b6d4' },
+            { label: 'Total Revenue', value: money(totalRevenue), sub: `${totalOrders} closed checks · ENT excluded`, icon: <DollarSign size={16} />, color: '#06b6d4' },
             { label: 'Avg Order Value', value: money(avgOrderValue), sub: 'per closed check', icon: <TrendingUp size={16} />, color: '#10b981' },
             { label: viewCopy.peakLabel, value: peakPoint.revenue > 0 ? (peakPoint.fullLabel || peakPoint.label) : '—', sub: money(peakPoint.revenue), icon: <Clock size={16} />, color: '#f59e0b' },
             { label: 'Total Covers', value: totalCovers.toString(), sub: 'guests served', icon: <Users size={16} />, color: '#a855f7' },
@@ -1352,17 +1472,18 @@ export default function AnalyticsPage() {
               <CreditCard size={15} style={{ color: '#06b6d4' }} />
               <div>
                 <h2 className="text-sm font-bold text-foreground">Payment Methods</h2>
-                <p className="text-[10px] text-muted-foreground">Same date range as above</p>
+                <p className="text-[10px] text-muted-foreground">Same checks as Reports · ENT shown, not in total</p>
               </div>
             </div>
-            {paymentBreakdown.length === 0 || totalPayments === 0 ? (
+            {paymentBreakdown.length === 0 ? (
               <p className="py-8 text-center text-sm text-muted-foreground">No payments yet.</p>
             ) : (
               <>
+                {piePayments.length > 0 ? (
                 <ResponsiveContainer width="100%" height={160}>
                   <PieChart>
                     <Pie
-                      data={paymentBreakdown.filter((p) => Number(p.value) > 0)}
+                      data={piePayments}
                       cx="50%"
                       cy="50%"
                       innerRadius={45}
@@ -1370,7 +1491,7 @@ export default function AnalyticsPage() {
                       paddingAngle={3}
                       dataKey="value"
                     >
-                      {paymentBreakdown.filter((p) => Number(p.value) > 0).map((entry, index) => (
+                      {piePayments.map((entry, index) => (
                         <Cell key={`pay-${entry.name}-${index}`} fill={entry.color} />
                       ))}
                     </Pie>
@@ -1385,9 +1506,12 @@ export default function AnalyticsPage() {
                     />
                   </PieChart>
                 </ResponsiveContainer>
+                ) : null}
                 <div className="space-y-2 mt-2">
-                  {paymentBreakdown.map((p) => (
-                    <div key={p.name} className="flex items-center justify-between">
+                  {paymentBreakdown.map((p, i) => {
+                    const ent = isEntMethod(p.method) || isEntMethod(p.name);
+                    return (
+                    <div key={`${p.method ?? p.name}-${p.entType ?? ''}-${i}`} className="flex items-center justify-between">
                       <div className="flex items-center gap-2">
                         <span className="w-2.5 h-2.5 rounded-full" style={{ background: p.color }} />
                         <span className="text-xs text-muted-foreground">{p.name}</span>
@@ -1397,12 +1521,20 @@ export default function AnalyticsPage() {
                           {money(Number(p.value))}
                         </span>
                         <span className="text-xs text-muted-foreground ml-1.5">
-                          {totalPayments > 0 ? Math.round((Number(p.value) / totalPayments) * 100) : 0}%
+                          {ent
+                            ? 'shown only'
+                            : totalPayments > 0 ? `${Math.round((Number(p.value) / totalPayments) * 100)}%` : '0%'}
                         </span>
                       </div>
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
+                {entShown ? (
+                  <p className="text-[10px] text-muted-foreground mt-3">
+                    ENT is shown above and is not included in the total ({money(totalPayments)}).
+                  </p>
+                ) : null}
               </>
             )}
           </div>

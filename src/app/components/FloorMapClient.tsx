@@ -162,6 +162,7 @@ export default function FloorMapClient() {
   const [guestInfoTable, setGuestInfoTable] = useState<TableData | null>(null);
   const [guestInfoName, setGuestInfoName] = useState('');
   const [guestInfoNote, setGuestInfoNote] = useState('');
+  const [addGuestsOpen, setAddGuestsOpen] = useState(false);
   const openedFromBookingRef = React.useRef(false);
   const [pendingGuestCount, setPendingGuestCount] = useState<number>(0);
   const [tableNote, setTableNote] = useState<string>('');
@@ -807,6 +808,23 @@ export default function FloorMapClient() {
     setMenuTable(selectedTable);
   };
 
+  const handleOpenAddGuests = () => {
+    if (!selectedTable) return;
+    if (selectedTable.status !== 'occupied' && selectedTable.status !== 'bill') return;
+    setAddGuestsOpen(true);
+  };
+
+  const handleAddGuestsConfirm = (guestCount: number) => {
+    if (!selectedTable) return;
+    const next = Math.max(1, guestCount);
+    const tableId = selectedTable.id;
+    setPendingGuestCount(next);
+    syncTableGuestCount(tableId, next);
+    void updateTableStatus(tableId, selectedTable.status, next, selectedTable.orderTypeId);
+    setAddGuestsOpen(false);
+    toast.success(next === 1 ? '1 guest on this table' : `${next} guests on this table`);
+  };
+
   const handleUpdatePositions = useCallback(async (positions: Record<string, { x: number; y: number }>) => {
     const updates = Object.entries(positions).map(([id, { x, y }]) => {
       const table = tables.find((t) => t.id === id);
@@ -935,6 +953,12 @@ export default function FloorMapClient() {
 
   useEffect(() => {
     if (!selectedTable) setOrderSheetOpen(false);
+  }, [selectedTable]);
+
+  useEffect(() => {
+    if (!selectedTable || (selectedTable.status !== 'occupied' && selectedTable.status !== 'bill')) {
+      setAddGuestsOpen(false);
+    }
   }, [selectedTable]);
 
   useEffect(() => {
@@ -1072,15 +1096,26 @@ export default function FloorMapClient() {
               <span className="text-xs text-muted-foreground">{currentItems.length} items</span>
             )}
             {selectedTable && (selectedTable.status === 'occupied' || selectedTable.status === 'bill') && (
-              <button
-                type="button"
-                onClick={handleAddMoreItems}
-                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/15 px-2.5 text-xs font-semibold text-emerald-400 hover:bg-emerald-500/25"
-                title="Add more items to this order"
-              >
-                <Plus size={14} />
-                Add items
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={handleOpenAddGuests}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-sky-500/30 bg-sky-500/15 px-2.5 text-xs font-semibold text-sky-400 hover:bg-sky-500/25"
+                  title="Add more guests to this table"
+                >
+                  <Users size={14} />
+                  Add guests
+                </button>
+                <button
+                  type="button"
+                  onClick={handleAddMoreItems}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/15 px-2.5 text-xs font-semibold text-emerald-400 hover:bg-emerald-500/25"
+                  title="Add more items to this order"
+                >
+                  <Plus size={14} />
+                  Add items
+                </button>
+              </>
             )}
           </div>
         )}
@@ -1359,6 +1394,17 @@ export default function FloorMapClient() {
           guestName={guestInfoName}
           onClose={() => { setGuestInfoTable(null); setGuestInfoName(''); setGuestInfoNote(''); }}
           onConfirm={handleGuestInfoConfirm}
+        />
+      )}
+
+      {addGuestsOpen && selectedTable && (
+        <GuestInfoModal
+          table={selectedTable}
+          variant="add-guests"
+          zones={zoneCatalog}
+          initialGuests={Math.max(1, selectedTable.guests)}
+          onClose={() => setAddGuestsOpen(false)}
+          onConfirm={(guestCount) => handleAddGuestsConfirm(guestCount)}
         />
       )}
 

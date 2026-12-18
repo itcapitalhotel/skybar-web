@@ -803,10 +803,24 @@ const API_SECTIONS: Section[] = [
     description: 'Process payments, split bills, apply discounts, generate receipts.',
     endpoints: [
       {
+        method: 'GET',
+        path: '/api/payments/ent-types',
+        description:
+          'List ENT subtypes for the POS picker. Use `id` as `entType` on POST /payments. Show `label` in the UI, receipts, and reports.',
+        response: `[
+  { "id": "owner", "label": "ENT for Owner" },
+  { "id": "hod", "label": "ENT HOD" },
+  { "id": "sale_marketing", "label": "ENT for Sale & Marketing" },
+  { "id": "photography", "label": "ENT for Photography" },
+  { "id": "jack", "label": "ENT For Jack" }
+]`,
+        auth: 'Bearer Token',
+      },
+      {
         method: 'POST',
         path: '/api/payments',
         description:
-          'Process a payment for a table. Clears order; auto-prints ESC/POS to receiptPrinter. Check receiptPrinted / receiptPrintMessage — not HTML preview. Front-end: docs/FRONTEND_RECEIPT_PREVIEW.md.',
+          'Process a payment for a table. Clears order; auto-prints ESC/POS to receiptPrinter. Check receiptPrinted / receiptPrintMessage — not HTML preview. When method is `ent`, `entType` is required (owner, hod, sale_marketing, photography, jack). Mixed tenders put `entType` on the ENT row in `tenders[]`.',
         requestBody: `{
   "tableId": "table-v1",
   "method": "card",

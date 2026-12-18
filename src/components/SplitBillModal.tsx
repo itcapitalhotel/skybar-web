@@ -5,7 +5,9 @@ import { X, Users, SplitSquareHorizontal, Check, Minus, Plus, Printer, ArrowLeft
 import { toast } from 'sonner';
 import { ordersApi, paymentsApi, receiptsApi, tablesApi, zonesApi } from '@/lib/api/client';
 import { getAuthUser } from '@/lib/api/config';
-import type { PaymentMethod, PaymentTender, PrintSplitReceiptLine, SplitPaymentLine, SplitTableShare, TableData, ZoneData } from '@/lib/api/types';
+import type { EntType, PaymentMethod, PaymentTender, PrintSplitReceiptLine, SplitPaymentLine, SplitTableShare, TableData, ZoneData } from '@/lib/api/types';
+import EntTypePicker from '@/components/EntTypePicker';
+import { FALLBACK_ENT_TYPES, normalizeEntTypes } from '@/lib/entPayment';
 import { findZone } from '@/lib/zoneResolve';
 import { formatChangeRiel } from '@/lib/receiptMoney';
 import {
@@ -252,6 +254,8 @@ export default function SplitBillModal({
   const [guestPartAmounts, setGuestPartAmounts] = useState<Record<string, string>[]>([{}, {}]);
   const [guestCardNames, setGuestCardNames] = useState<CardBrand[]>(['Visa', 'Visa']);
   const [guestCardNumbers, setGuestCardNumbers] = useState<string[]>(['', '']);
+  const [guestEntTypes, setGuestEntTypes] = useState<string[]>(['', '']);
+  const [entTypes, setEntTypes] = useState<EntType[]>(FALLBACK_ENT_TYPES);
   const [processing, setProcessing] = useState(false);
   const [printingCheck, setPrintingCheck] = useState(false);
   const [moveItemIds, setMoveItemIds] = useState<Record<string, boolean>>({});
@@ -293,6 +297,7 @@ export default function SplitBillModal({
     setGuestPartAmounts([{}, {}]);
     setGuestCardNames(['Visa', 'Visa']);
     setGuestCardNumbers(['', '']);
+    setGuestEntTypes(['', '']);
     setMoveItemIds({});
     setMoveTargetId(null);
   }, [isOpen, total]);
@@ -320,6 +325,19 @@ export default function SplitBillModal({
     }
     return () => { cancelled = true; };
   }, [isOpen, tablesProp, zonesProp]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    let cancelled = false;
+    paymentsApi.entTypes()
+      .then((list) => {
+        if (!cancelled) setEntTypes(normalizeEntTypes(list));
+      })
+      .catch(() => {
+        if (!cancelled) setEntTypes(FALLBACK_ENT_TYPES);
+      });
+    return () => { cancelled = true; };
+  }, [isOpen]);
 
   const moveDestinations = useMemo(
     () => floorTables.filter((t) => t.id !== tableId && t.status !== 'reserved'),
@@ -429,6 +447,10 @@ export default function SplitBillModal({
       return Array.from({ length: splitCount }, (_, i) => prev[i] ?? 'Visa');
     });
     setGuestCardNumbers(prev => {
+      if (prev.length === splitCount) return prev;
+      return Array.from({ length: splitCount }, (_, i) => prev[i] ?? '');
+    });
+    setGuestEntTypes(prev => {
       if (prev.length === splitCount) return prev;
       return Array.from({ length: splitCount }, (_, i) => prev[i] ?? '');
     });
@@ -625,6 +647,7 @@ export default function SplitBillModal({
     });
     const cashReceivedRaw = (guestCashIn[index] ?? '').trim();
     const cashReceived = cashReceivedRaw === '' ? undefined : Math.round((parseFloat(cashReceivedRaw) || 0) * 100) / 100;
+    const entType = (guestEntTypes[index] ?? '').trim() || undefined;
     if (!mixed) {
       const method = methods[0];
       return {
@@ -637,6 +660,7 @@ export default function SplitBillModal({
               cardNumber: (guestCardNumbers[index] ?? '').trim() || null,
             }
           : {}),
+        ...(method === 'ent' && entType ? { entType } : {}),
       };
     }
     const tenders: PaymentTender[] = parts.map(p => ({
@@ -646,6 +670,7 @@ export default function SplitBillModal({
       roomNumber: p.method === 'room' ? (guestRooms[index] ?? '').trim() || undefined : undefined,
       cardName: p.method === 'card' ? (guestCardNames[index] ?? 'Visa') : undefined,
       cardNumber: p.method === 'card' ? (guestCardNumbers[index] ?? '').trim() || undefined : undefined,
+      ...(p.method === 'ent' && entType ? { entType } : {}),
     }));
     return { method: methods[0], tenders };
   };
@@ -664,6 +689,12 @@ export default function SplitBillModal({
         ? fields.tenders.find(t => t.method === 'room')?.roomNumber
         : fields.roomNumber;
       if (!room?.trim()) return `Enter a room number for ${label}`;
+    }
+    if (methods.includes('ent')) {
+      const type = fields.tenders
+        ? fields.tenders.find(t => t.method === 'ent')?.entType
+        : fields.entType;
+      if (!type?.trim()) return `Select an ENT type for ${label}`;
     }
     if (methods.length > 1) {
       const parts = fields.tenders ?? [];
@@ -1223,6 +1254,19 @@ export default function SplitBillModal({
             }}
             placeholder="Room number"
             className="w-full h-9 rounded-xl border border-border bg-muted/20 px-3 text-sm"
+          />
+        )}
+        {methods.includes('ent') && (
+          <EntTypePicker
+            types={entTypes}
+            value={guestEntTypes[index] ?? ''}
+            onChange={(id) => {
+              setGuestEntTypes((prev) => {
+                const next = [...prev];
+                next[index] = id;
+                return next;
+              });
+            }}
           />
         )}
       </div>

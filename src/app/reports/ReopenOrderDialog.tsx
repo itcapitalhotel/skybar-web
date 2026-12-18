@@ -3,14 +3,17 @@
 import React, { useEffect, useState } from 'react';
 import { Loader2, RotateCcw, X } from 'lucide-react';
 import { toast } from 'sonner';
-import { ordersApi, orderTypesApi } from '@/lib/api/client';
-import type { OrderDetailsPayment, OrderDetailsResponse, OrderType, UpdateClosedOrderRequest } from '@/lib/api/types';
+import { ordersApi, orderTypesApi, paymentsApi } from '@/lib/api/client';
+import type { EntType, OrderDetailsPayment, OrderDetailsResponse, OrderType, UpdateClosedOrderRequest } from '@/lib/api/types';
+import EntTypePicker from '@/components/EntTypePicker';
+import { entTypeFromLabel, FALLBACK_ENT_TYPES, isEntMethod, labelForEntType, normalizeEntTypes } from '@/lib/entPayment';
 
 type PayMethod = 'cash' | 'card' | 'qr' | 'room' | 'ent';
 
 interface FormState {
   paymentId: string;
   method: PayMethod;
+  entType: string;
   cardName: string;
   cardNumber: string;
   cashTendered: string;
@@ -41,7 +44,7 @@ function toMethod(raw?: string | null): PayMethod {
   if (m.includes('room')) return 'room';
   if (m.includes('card')) return 'card';
   if (m.includes('qr')) return 'qr';
-  if (m === 'ent' || m === 'entertainment') return 'ent';
+  if (isEntMethod(raw)) return 'ent';
   return 'cash';
 }
 
@@ -76,6 +79,7 @@ function formFromDetail(detail: OrderDetailsResponse, paymentId: string, note: s
   return {
     paymentId: payment?.paymentId ?? paymentId,
     method: toMethod(payment?.method ?? detail.method),
+    entType: (payment?.entType ?? detail.entType ?? entTypeFromLabel(payment?.methodLabel ?? payment?.method ?? detail.methodLabel ?? detail.method)).trim(),
     cardName: (payment?.cardName ?? detail.cardName ?? '').trim(),
     cardNumber: (payment?.cardNumber ?? detail.cardNumber ?? '').trim(),
     cashTendered: moneyInput(payment?.cashTendered ?? detail.cashTendered),
@@ -97,6 +101,12 @@ function buildPatch(
 ): UpdateClosedOrderRequest | 'empty' | string {
   const body: UpdateClosedOrderRequest = {};
   if (form.method !== base.method) body.method = form.method;
+
+  if (form.method === 'ent') {
+    const type = form.entType.trim();
+    if (!type) return 'Select an ENT type: owner, hod, sale_marketing, photography, or jack';
+    if (form.entType !== base.entType || body.method === 'ent') body.entType = type;
+  }
 
   if (form.method === 'card') {
     if (form.cardName.trim() !== base.cardName.trim()) body.cardName = form.cardName.trim();
@@ -173,9 +183,11 @@ function applyPartyFields(
   return null;
 }
 
-function methodDisplay(method?: string | null): string {
+function methodDisplay(method?: string | null, entType?: string | null, methodLabel?: string | null): string {
+  if (isEntMethod(method) || entType || isEntMethod(methodLabel)) {
+    return methodLabel?.trim() || labelForEntType(entType);
+  }
   const m = (method ?? '').trim().toLowerCase();
-  if (m === 'ent' || m === 'entertainment') return 'ENT';
   if (m.includes('qr')) return 'QR';
   if (m.includes('room')) return 'Room';
   if (m.includes('cash')) return 'Cash';
@@ -185,7 +197,7 @@ function methodDisplay(method?: string | null): string {
 
 function paymentLabel(payment: OrderDetailsPayment, index: number): string {
   const guest = payment.guestLabel?.trim();
-  const method = methodDisplay(payment.method);
+  const method = methodDisplay(payment.method, payment.entType, payment.methodLabel);
   const amount = Number(payment.amount ?? 0).toFixed(2);
   return guest ? `${guest} · ${method} · $${amount}` : `Payment ${index + 1} · ${method} · $${amount}`;
 }
@@ -215,6 +227,7 @@ export default function ReopenOrderDialog({
   const [confirmReopen, setConfirmReopen] = useState(false);
   const [error, setError] = useState('');
   const [orderTypes, setOrderTypes] = useState<OrderType[]>(FALLBACK_ORDER_TYPES);
+  const [entTypes, setEntTypes] = useState<EntType[]>(FALLBACK_ENT_TYPES);
 
   useEffect(() => {
     let cancelled = false;
@@ -225,6 +238,18 @@ export default function ReopenOrderDialog({
         if (active.length > 0) setOrderTypes(active);
       })
       .catch(() => { /* keep In House and Walk In */ });
+    return () => { cancelled = true; };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    paymentsApi.entTypes()
+      .then((list) => {
+        if (!cancelled) setEntTypes(normalizeEntTypes(list));
+      })
+      .catch(() => {
+        if (!cancelled) setEntTypes(FALLBACK_ENT_TYPES);
+      });
     return () => { cancelled = true; };
   }, []);
 
@@ -386,6 +411,13 @@ export default function ReopenOrderDialog({
                           ))}
                         </select>
                       </label>
+                      {form.method === 'ent' ? (
+                        <EntTypePicker
+                          types={entTypes}
+                          value={form.entType}
+                          onChange={(id) => patchPayment(index, { entType: id })}
+                        />
+                      ) : null}
                       {form.method === 'card' ? (
                         <div className="grid grid-cols-2 gap-3">
                           <label className="block space-y-1">

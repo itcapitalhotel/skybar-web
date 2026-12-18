@@ -1,5 +1,6 @@
 import { shiftApi, dashboardApi } from '@/lib/api/client';
 import { ensureStaffNameCache, resolveStaffDisplay } from '@/lib/staffDisplay';
+import { entDisplayLabel, isEntMethod } from '@/lib/entPayment';
 import type {
   ShiftSummary,
   HourlyRevenue,
@@ -63,11 +64,12 @@ export function normalizeShift(raw: Record<string, unknown>): ShiftSummary {
 }
 
 export function normalizeTransaction(raw: Record<string, unknown>): RecentTransaction {
-  const methodRaw = String(raw.method ?? 'Cash');
-  const method = (['Cash', 'Card', 'QR', 'Room', 'ENT'].includes(methodRaw)
-    ? methodRaw
-    : methodRaw.toLowerCase() === 'ent'
-      ? 'ENT'
+  const methodRaw = String(raw.methodLabel ?? raw.method_label ?? raw.method ?? 'Cash');
+  const entType = raw.entType != null || raw.ent_type != null ? String(raw.entType ?? raw.ent_type) : null;
+  const method = (isEntMethod(methodRaw) || entType
+    ? entDisplayLabel(methodRaw, entType)
+    : ['Cash', 'Card', 'QR', 'Room', 'ENT'].includes(methodRaw)
+      ? methodRaw
       : methodRaw.charAt(0).toUpperCase() + methodRaw.slice(1).toLowerCase()) as RecentTransaction['method'];
 
   return {
@@ -102,13 +104,16 @@ export function hourlyZoneToRevenue(rows: HourlyZoneRevenue[]): HourlyRevenue[] 
 export function paymentBreakdownToTotals(items: PaymentBreakdown[]) {
   const find = (names: string[]) =>
     items.find((p) => names.some((n) => p.name.toLowerCase().includes(n.toLowerCase())))?.value ?? 0;
+  const entTotal = items.find((p) => (p.method ?? '').toLowerCase() === 'ent' && !p.entType)?.value
+    ?? items.filter((p) => Boolean(p.entType)).reduce((sum, p) => sum + (Number(p.value) || 0), 0)
+    ?? 0;
 
   return {
     cash: find(['cash']),
     card: find(['card']),
     qr: find(['qr', 'mobile']),
     room: find(['room']),
-    ent: find(['ent']),
+    ent: entTotal || find(['ent']),
   };
 }
 

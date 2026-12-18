@@ -1,6 +1,7 @@
 import { lineTotal } from '@/lib/receiptMoney';
 import { normalizeCategoryType } from '@/lib/menuCategory';
 import { visibleTableLabel } from '@/lib/tableName';
+import { entDisplayLabel, isEntMethod } from '@/lib/entPayment';
 import type {
   AnalyticsTransactionDetail,
   ApiMenuItem,
@@ -26,13 +27,13 @@ export function shortOrderLabel(detail: AnalyticsTransactionDetail): string {
   return raw ? `#${raw.slice(0, 8)}` : '—';
 }
 
-export function paymentMethodDisplay(method: string): string {
+export function paymentMethodDisplay(method: string, entType?: string | null): string {
   const m = method.trim().toLowerCase();
   if (m.includes('room')) return 'room_charge';
   if (m.includes('cash')) return 'cash';
   if (m.includes('card')) return 'card';
   if (m.includes('qr')) return 'qr';
-  if (m === 'ent' || m === 'entertainment') return 'ENT';
+  if (isEntMethod(method) || entType) return entDisplayLabel(method, entType);
   return method || '—';
 }
 
@@ -41,8 +42,9 @@ export function paymentMethodDetailLabel(
   method: string,
   cardName?: string | null,
   cardNumber?: string | null,
+  entType?: string | null,
 ): string {
-  const base = paymentMethodDisplay(method);
+  const base = paymentMethodDisplay(method, entType);
   const m = (method || '').trim().toLowerCase();
   if (!m.includes('card') && base !== 'card') return base;
   const parts = [base === 'card' ? 'card' : base];
@@ -108,10 +110,7 @@ function billedNet(detail: AnalyticsTransactionDetail): number {
   return roundReportMoney(Number(detail.subtotal ?? 0));
 }
 
-export function isEntMethod(method?: string | null): boolean {
-  const name = (method ?? '').trim().toLowerCase();
-  return name === 'ent' || name === 'entertainment';
-}
+export { isEntMethod } from '@/lib/entPayment';
 
 /** ENT is listed on the report and left out of every money total. */
 function entTenderAmount(detail: AnalyticsTransactionDetail): number {
@@ -351,9 +350,9 @@ export function paymentMethodBreakdown(details: AnalyticsTransactionDetail[]): P
   for (const detail of uniqueChecks(details)) {
     const payments = detail.payments?.length
       ? detail.payments
-      : [{ method: detail.method, amount: chargedTotal(detail), cardName: detail.cardName }];
+      : [{ method: detail.method, amount: chargedTotal(detail), cardName: detail.cardName, entType: detail.entType }];
     for (const payment of payments) {
-      const key = tenderDisplayName(payment.method, payment.cardName);
+      const key = tenderDisplayName(payment.method, payment.cardName, payment.entType);
       if (key === '—') continue;
       const prev = map.get(key) ?? { orders: 0, total: 0, totalAfterDiscount: 0 };
       const amount = roundReportMoney(Number(payment.amount ?? 0));
@@ -363,36 +362,61 @@ export function paymentMethodBreakdown(details: AnalyticsTransactionDetail[]): P
       map.set(key, prev);
     }
   }
-  return Array.from(map.entries())
-    .map(([method, v]) => ({
-      method,
-      orders: v.orders,
-      total: roundReportMoney(v.total),
-      totalAfterDiscount: roundReportMoney(v.totalAfterDiscount),
-    }))
-    .sort((a, b) => b.totalAfterDiscount - a.totalAfterDiscount);
+  return withEntTotalRow(
+    Array.from(map.entries())
+      .map(([method, v]) => ({
+        method,
+        orders: v.orders,
+        total: roundReportMoney(v.total),
+        totalAfterDiscount: roundReportMoney(v.totalAfterDiscount),
+      }))
+      .sort((a, b) => b.totalAfterDiscount - a.totalAfterDiscount),
+  );
+}
+
+function isGenericEntLabel(name?: string | null): boolean {
+  const n = (name ?? '').trim().toLowerCase();
+  return n === 'ent' || n === 'entertainment';
+}
+
+/** Keep the original ENT total row, then the ENT types. Totals still skip every ENT line. */
+function withEntTotalRow(rows: PaymentBreakdownRow[]): PaymentBreakdownRow[] {
+  const entRows = rows.filter((row) => isEntMethod(row.method));
+  if (entRows.length === 0) return rows;
+  const others = rows.filter((row) => !isEntMethod(row.method));
+  const typed = entRows.filter((row) => !isGenericEntLabel(row.method));
+  const generic = entRows.find((row) => isGenericEntLabel(row.method));
+  const entTotal: PaymentBreakdownRow = generic ?? {
+    method: 'ENT',
+    orders: typed.reduce((sum, row) => sum + row.orders, 0),
+    total: roundReportMoney(typed.reduce((sum, row) => sum + row.total, 0)),
+    totalAfterDiscount: roundReportMoney(typed.reduce((sum, row) => sum + row.totalAfterDiscount, 0)),
+  };
+  return [...others, entTotal, ...typed.filter((row) => row !== generic)];
 }
 
 /** Prefer GET /api/analytics/payment-breakdown. Drop a generic Card row when Visa/Amex/… are already listed. */
 export function paymentRowsFromApi(
-  rows: { name: string; value: number; method?: string | null; cardName?: string | null }[],
+  rows: { name: string; value: number; method?: string | null; cardName?: string | null; entType?: string | null }[],
   details: AnalyticsTransactionDetail[],
 ): PaymentBreakdownRow[] {
   const brands = rows.some((row) => (row.method ?? '').toLowerCase() === 'card' && row.cardName);
   const counts = new Map(paymentMethodBreakdown(details).map((row) => [row.method, row.orders]));
-  return rows
-    .filter((row) => {
-      const genericCard = (row.method ?? '').toLowerCase() === 'card'
-        && !row.cardName
-        && /^card$/i.test(row.name);
-      return !(brands && genericCard);
-    })
-    .map((row) => ({
-      method: row.name,
-      orders: counts.get(row.name) ?? 0,
-      total: roundReportMoney(Number(row.value) || 0),
-      totalAfterDiscount: roundReportMoney(Number(row.value) || 0),
-    }));
+  return withEntTotalRow(
+    rows
+      .filter((row) => {
+        const genericCard = (row.method ?? '').toLowerCase() === 'card'
+          && !row.cardName
+          && /^card$/i.test(row.name);
+        return !(brands && genericCard);
+      })
+      .map((row) => ({
+        method: row.name,
+        orders: counts.get(row.name) ?? counts.get(row.method ?? '') ?? 0,
+        total: roundReportMoney(Number(row.value) || 0),
+        totalAfterDiscount: roundReportMoney(Number(row.value) || 0),
+      })),
+  );
 }
 
 export interface ReportDiscountPart {
@@ -628,7 +652,7 @@ export function uniqueChecks(details: AnalyticsTransactionDetail[]): AnalyticsTr
   return Array.from(map.values());
 }
 
-export function tenderDisplayName(method?: string | null, cardName?: string | null): string {
+export function tenderDisplayName(method?: string | null, cardName?: string | null, entType?: string | null): string {
   const raw = (method ?? '').trim();
   const lower = raw.toLowerCase();
   if (lower.includes('visa')) return 'Visa';
@@ -642,7 +666,7 @@ export function tenderDisplayName(method?: string | null, cardName?: string | nu
   if (lower.includes('cash')) return 'Cash';
   if (lower.includes('qr')) return 'QR';
   if (lower.includes('room')) return 'Room';
-  if (lower === 'ent' || lower === 'entertainment') return 'ENT';
+  if (isEntMethod(raw) || entType) return entDisplayLabel(raw, entType);
   return raw || '—';
 }
 
@@ -650,10 +674,10 @@ export function checkPaymentLabel(detail: AnalyticsTransactionDetail): string {
   const payments = detail.payments ?? [];
   if (payments.length > 1) {
     return payments
-      .map((payment) => `${tenderDisplayName(payment.method, payment.cardName)} ${formatReportMoney(Number(payment.amount ?? 0))}`)
+      .map((payment) => `${tenderDisplayName(payment.method, payment.cardName, payment.entType)} ${formatReportMoney(Number(payment.amount ?? 0))}`)
       .join(', ');
   }
-  return tenderDisplayName(detail.method, detail.cardName);
+  return tenderDisplayName(detail.method, detail.cardName, detail.entType);
 }
 
 export function buildReportGridRows(
@@ -806,7 +830,7 @@ export function buildShopReportCsv(
   dateTo: string,
   generatedAt: Date,
   menuLookup?: MenuCategoryLookup,
-  paymentBreakdown?: { name: string; value: number; method?: string | null; cardName?: string | null }[],
+  paymentBreakdown?: { name: string; value: number; method?: string | null; cardName?: string | null; entType?: string | null }[],
   rates: ReportRates = DEFAULT_REPORT_RATES,
 ): string {
   const lines: string[] = [];

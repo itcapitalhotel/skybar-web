@@ -27,9 +27,17 @@ export interface ReceiptPreviewData {
   discountFood?: number;
   discountDrink?: number;
   discountItems?: number;
+  discountTotalPercent?: number;
+  discountFoodPercent?: number;
+  discountDrinkPercent?: number;
+  discountTotalPercentAmount?: number;
+  discountFoodPercentAmount?: number;
+  discountDrinkPercentAmount?: number;
   total: number;
   tip?: number;
   method: PaymentMethod;
+  entType?: string | null;
+  methodLabel?: string;
   cashTendered?: number | null;
   change?: number;
   roomNumber?: string | null;
@@ -41,6 +49,8 @@ export interface ReceiptPreviewData {
 
 export interface ReceiptTenderPreview {
   method: PaymentMethod;
+  entType?: string | null;
+  methodLabel?: string;
   amount: number;
   cashTendered?: number | null;
   change?: number;
@@ -99,9 +109,17 @@ export function mapReceiptApiToPreview(raw: Record<string, unknown>): ReceiptPre
     discountFood: num(raw.discountFood ?? raw.discount_food) ?? 0,
     discountDrink: num(raw.discountDrink ?? raw.discount_drink) ?? 0,
     discountItems: num(raw.discountItems ?? raw.discount_items) ?? 0,
+    discountTotalPercent: num(raw.discountTotalPercent ?? raw.discount_total_percent) ?? 0,
+    discountFoodPercent: num(raw.discountFoodPercent ?? raw.discount_food_percent) ?? 0,
+    discountDrinkPercent: num(raw.discountDrinkPercent ?? raw.discount_drink_percent) ?? 0,
+    discountTotalPercentAmount: num(raw.discountTotalPercentAmount ?? raw.discount_total_percent_amount) ?? 0,
+    discountFoodPercentAmount: num(raw.discountFoodPercentAmount ?? raw.discount_food_percent_amount) ?? 0,
+    discountDrinkPercentAmount: num(raw.discountDrinkPercentAmount ?? raw.discount_drink_percent_amount) ?? 0,
     total: num(raw.total) ?? 0,
     tip: num(raw.tip) ?? 0,
     method,
+    entType: raw.entType != null || raw.ent_type != null ? String(raw.entType ?? raw.ent_type) : null,
+    methodLabel: raw.methodLabel != null || raw.method_label != null ? String(raw.methodLabel ?? raw.method_label) : undefined,
     cashTendered: num(raw.cashTendered ?? raw.cash_tendered) ?? null,
     change: num(raw.change ?? raw.changeAmount ?? raw.change_amount) ?? 0,
     roomNumber: raw.roomNumber != null ? String(raw.roomNumber) : null,
@@ -118,6 +136,8 @@ function mapTenders(raw: unknown): ReceiptTenderPreview[] | undefined {
     const o = row as Record<string, unknown>;
     return {
       method: (o.method as PaymentMethod) ?? 'card',
+      entType: o.entType != null || o.ent_type != null ? String(o.entType ?? o.ent_type) : null,
+      methodLabel: o.methodLabel != null || o.method_label != null ? String(o.methodLabel ?? o.method_label) : undefined,
       amount: num(o.amount) ?? 0,
       cashTendered: num(o.cashTendered ?? o.cash_tendered) ?? null,
       change: num(o.change) ?? 0,
@@ -130,6 +150,36 @@ function mapTenders(raw: unknown): ReceiptTenderPreview[] | undefined {
 
 export function mapProcessPaymentToPreview(res: ProcessPaymentResponse & { items?: unknown[] }): ReceiptPreviewData {
   return mapReceiptApiToPreview(res as unknown as Record<string, unknown>);
+}
+
+export interface ReceiptDiscountLine {
+  key: string;
+  label: string;
+  amount: number;
+}
+
+/** Same discount kinds as bill check / POST payment: total, food, drink, items, and %. */
+export function receiptDiscountLines(data: ReceiptPreviewData): ReceiptDiscountLine[] {
+  const lines: ReceiptDiscountLine[] = [];
+  const push = (key: string, label: string, amount?: number | null) => {
+    const n = Number(amount) || 0;
+    if (n > 0) lines.push({ key, label, amount: n });
+  };
+  push('total', 'បញ្ចុះតម្លៃ / Disc. Total', data.discountTotal);
+  if ((data.discountTotalPercent ?? 0) > 0) {
+    push('totalPct', `បញ្ចុះតម្លៃ / Disc. Total ${data.discountTotalPercent}%`, data.discountTotalPercentAmount);
+  }
+  push('food', 'បញ្ចុះអាហារ / Disc. Food', data.discountFood);
+  if ((data.discountFoodPercent ?? 0) > 0) {
+    push('foodPct', `បញ្ចុះអាហារ / Disc. Food ${data.discountFoodPercent}%`, data.discountFoodPercentAmount);
+  }
+  push('drink', 'បញ្ចុះភេសជ្ជៈ / Disc. Drink', data.discountDrink);
+  if ((data.discountDrinkPercent ?? 0) > 0) {
+    push('drinkPct', `បញ្ចុះភេសជ្ជៈ / Disc. Drink ${data.discountDrinkPercent}%`, data.discountDrinkPercentAmount);
+  }
+  push('items', 'បញ្ចុះមុខទំនិញ / Disc. Items', data.discountItems);
+  if (lines.length === 0) push('discount', 'Discount', data.discount);
+  return lines;
 }
 
 /** Demo ticket for Admin → Receipt Layout when no paymentId is loaded. */
@@ -147,9 +197,13 @@ export const SAMPLE_RECEIPT_PREVIEW: ReceiptPreviewData = {
   subtotal: 110,
   serviceCharge: 11,
   vat: 8.47,
-  discount: 0,
-  total: 129.47,
+  discountTotal: 10,
+  discountFood: 5,
+  discountDrinkPercent: 10,
+  discountDrinkPercentAmount: 4.4,
+  discountItems: 1.8,
+  total: 108.27,
   method: 'cash',
-  cashTendered: 140,
-  change: 10.53,
+  cashTendered: 120,
+  change: 11.73,
 };

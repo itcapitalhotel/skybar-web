@@ -11,7 +11,7 @@ import OrderDetailModal from '@/app/reports/OrderDetailModal';
 import ReopenOrderDialog from '@/app/reports/ReopenOrderDialog';
 import SkyBarShopReport from '@/app/reports/SkyBarShopReport';
 import { buildMenuCategoryLookup, buildShopReportCsv, DEFAULT_REPORT_RATES, type ReportRates } from '@/app/reports/reportDocumentHelpers';
-import DateRangePicker, { todayRange } from '@/components/DateRangePicker';
+import DateRangePicker, { businessDateString, todayRange } from '@/components/DateRangePicker';
 import { toast } from 'sonner';
 import { analyticsApi, configApi, menuApi, menuCategoryApi, ordersApi, tablesApi, zonesApi } from '@/lib/api/client';
 import { checkKey, tenderDisplayName } from '@/app/reports/reportDocumentHelpers';
@@ -46,7 +46,12 @@ function openTablesMessage(labels: string[]): string {
   const shown = labels.slice(0, 8);
   const rest = labels.length - shown.length;
   const list = rest > 0 ? `${shown.join(', ')}, and ${rest} more` : shown.join(', ');
-  return `Close every open table before the long report. Still open: ${list}.`;
+  return `Close every open table before today's long report. Still open: ${list}.`;
+}
+
+function reportRangeIncludesBusinessToday(from: string, to: string): boolean {
+  const today = businessDateString();
+  return from <= today && to >= today;
 }
 
 async function mapPool<T, R>(items: T[], limit: number, run: (item: T) => Promise<R>): Promise<R[]> {
@@ -154,7 +159,7 @@ function normalizeOrderRow(tx: AnalyticsTransaction): OrderReportRow {
     closedAtIso,
     tableLabel: visibleTableLabel(tx.tableLabel) || '—',
     staff,
-    method: tx.method,
+    method: tenderDisplayName(tx.method, tx.cardName, tx.entType),
     amount: Number(tx.amount ?? 0),
     foodSubtotal: Number.isFinite(foodSubtotal) ? foodSubtotal : undefined,
     drinkSubtotal: Number.isFinite(drinkSubtotal) ? drinkSubtotal : undefined,
@@ -185,7 +190,9 @@ function mergeTenders(
     seen.add(paymentId);
     merged.push({
       paymentId,
-      method: tx.method,
+      method: tx.methodLabel ?? tx.method,
+      methodLabel: tx.methodLabel,
+      entType: tx.entType ?? null,
       amount: Number(tx.amount ?? 0),
       time: tx.closedAt || tx.time || '',
       staffId: tx.staffId,
@@ -291,7 +298,7 @@ export default function ReportsPage() {
         return {
           ...primary,
           amount,
-          method: rows.map((tx) => tenderDisplayName(tx.method)).filter((name) => name && name !== '—').join(' + ') || tenderDisplayName(primary.method),
+          method: rows.map((tx) => tenderDisplayName(tx.method, tx.cardName, tx.entType)).filter((name) => name && name !== '—').join(' + ') || tenderDisplayName(primary.method, primary.cardName),
         };
       });
       setStaffRows(perf.map(staffRow));
@@ -502,17 +509,19 @@ export default function ReportsPage() {
     const port = Number(reportPrinter.port) || 9100;
     setPrintingLong(true);
     try {
-      let tables: TableData[];
-      try {
-        tables = await tablesApi.list();
-      } catch {
-        toast.error('Could not check open tables, so the long report was not printed.');
-        return;
-      }
-      const openLabels = openTableLabels(tables);
-      if (openLabels.length > 0) {
-        toast.error(openTablesMessage(openLabels));
-        return;
+      if (reportRangeIncludesBusinessToday(dateFrom, dateTo)) {
+        let tables: TableData[];
+        try {
+          tables = await tablesApi.list();
+        } catch {
+          toast.error("Could not check open tables, so today's long report was not printed.");
+          return;
+        }
+        const openLabels = openTableLabels(tables);
+        if (openLabels.length > 0) {
+          toast.error(openTablesMessage(openLabels));
+          return;
+        }
       }
       const result = await analyticsApi.printLongReport({
         printerName: reportPrinter.name.trim() || undefined,
@@ -612,7 +621,13 @@ export default function ReportsPage() {
             <button
               onClick={() => void handlePrintLongReport()}
               disabled={printingLong}
-              title={reportPrinter.ip ? `Sends the long tape to ${reportPrinter.ip}:${reportPrinter.port || 9100}. Every table must be closed first.` : 'Set the printer IP in Admin Config'}
+              title={
+                reportPrinter.ip
+                  ? reportRangeIncludesBusinessToday(dateFrom, dateTo)
+                    ? `Sends the long tape to ${reportPrinter.ip}:${reportPrinter.port || 9100}. Close every table first when printing today.`
+                    : `Sends the long tape to ${reportPrinter.ip}:${reportPrinter.port || 9100}. Open tables today do not block this date.`
+                  : 'Set the printer IP in Admin Config'
+              }
               className="flex items-center gap-2 px-3 py-2 rounded-lg bg-indigo-500/15 border border-indigo-500/30 text-indigo-300 hover:bg-indigo-500/25 text-xs font-semibold transition-all disabled:opacity-50"
             >
               <Receipt size={14} />

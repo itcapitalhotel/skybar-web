@@ -20,6 +20,7 @@ import type {
   UpdateOrderItemRequest, UpdateClosedOrderRequest, VoidOrderItemRequest, VoidReportLine,
   ApiMenuItem, MenuCategory, MenuItem, CreateMenuCategoryRequest, UpdateMenuCategoryRequest,
   ProcessPaymentRequest, ProcessPaymentResponse, ReceiptResponse, PrintReceiptRequest, PrintReceiptResponse,
+  EntType,
   PrintSplitReceiptRequest, PrintSplitReceiptResponse,
   SplitPaymentRequest, SplitPaymentResponse,
   ShiftSummary, OpenShiftRequest, CloseShiftRequest, CloseShiftResponse,
@@ -66,6 +67,7 @@ const GET_CACHE_RULES: { prefix: string; ttl: number }[] = [
   { prefix: '/menu', ttl: 120_000 },
   { prefix: '/config', ttl: 60_000 },
   { prefix: '/order-types', ttl: 120_000 },
+  { prefix: '/payments/ent-types', ttl: 120_000 },
   { prefix: '/kitchen-printers', ttl: 60_000 },
   { prefix: '/users', ttl: 30_000 },
   { prefix: '/roster', ttl: 30_000 },
@@ -449,6 +451,8 @@ export const ordersApi = {
       orderTypeName: detail.orderTypeName,
       paymentId: detail.paymentId || undefined,
       method: detail.method,
+      entType: detail.entType,
+      methodLabel: detail.methodLabel,
       roomNumber: detail.roomNumber,
       cardName: detail.cardName,
       cardNumber: detail.cardNumber,
@@ -632,6 +636,7 @@ export const menuApi = {
 export const paymentsApi = {
   process: (data: ProcessPaymentRequest) => post<ProcessPaymentResponse>('/payments', data),
   split: (data: SplitPaymentRequest) => post<SplitPaymentResponse>('/payments/split', data),
+  entTypes: () => get<EntType[]>('/payments/ent-types'),
   getReceipt: (paymentId: string) =>
     get<ReceiptResponse>(`/receipts/${encodeURIComponent(paymentId)}`),
 };
