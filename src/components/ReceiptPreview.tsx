@@ -1,9 +1,11 @@
 'use client';
 
 import React from 'react';
-import type { ReceiptPaperWidth, ReceiptPreviewData } from '@/lib/receiptPreview';
+import type { PaymentMethod } from '@/lib/api/types';
+import type { ReceiptPaperWidth, ReceiptPreviewData, ReceiptTenderPreview } from '@/lib/receiptPreview';
 import { RECEIPT_PAPER_WIDTH_PX, receiptDiscountLines } from '@/lib/receiptPreview';
 import { formatChangeRiel, formatMoney, lineTotal } from '@/lib/receiptMoney';
+import { collectAmountDue, depositTenderLabel } from '@/lib/bookingDeposit';
 import { entDisplayLabel, isEntMethod } from '@/lib/entPayment';
 
 export interface ReceiptPreviewProps {
@@ -29,7 +31,13 @@ function formatWhen(iso?: string): string | null {
   });
 }
 
-function tenderLabel(method?: string | null, entType?: string | null, methodLabel?: string | null): string {
+function tenderLabel(
+  method?: string | null,
+  entType?: string | null,
+  methodLabel?: string | null,
+  deposit?: boolean,
+): string {
+  if (deposit) return depositTenderLabel(method);
   if (isEntMethod(method) || entType || isEntMethod(methodLabel)) {
     return entDisplayLabel(methodLabel || method, entType);
   }
@@ -70,6 +78,35 @@ export default function ReceiptPreview({
   const closed = formatWhen(data.closedAt) ?? formatWhen(data.openedAt);
   const discountLines = receiptDiscountLines(data);
   const billCheck = !data.paymentId;
+  const deposit = Number(data.deposit) || 0;
+  const hasDeposit = deposit > 0;
+  const amountDue = data.amountDue != null && Number.isFinite(Number(data.amountDue))
+    ? Number(data.amountDue)
+    : collectAmountDue(data.total, deposit);
+  const paidTenders: ReceiptTenderPreview[] = (() => {
+    if (billCheck) return [];
+    const remaining: ReceiptTenderPreview = {
+      method: data.method,
+      amount: hasDeposit ? amountDue : data.total,
+      cardName: data.cardName,
+      roomNumber: data.roomNumber,
+      entType: data.entType,
+      methodLabel: data.methodLabel,
+    };
+    const depositRow: ReceiptTenderPreview = {
+      method: ((data.depositMethod as PaymentMethod | undefined) || 'qr'),
+      amount: deposit,
+      deposit: true,
+    };
+    if (data.tenders?.length) {
+      if (hasDeposit && !data.tenders.some((t) => t.deposit)) {
+        return [depositRow, ...data.tenders];
+      }
+      return data.tenders;
+    }
+    if (!hasDeposit) return [remaining];
+    return amountDue > 0 ? [depositRow, remaining] : [depositRow];
+  })();
 
   return (
     <div className={`flex justify-center ${className}`}>
@@ -122,12 +159,14 @@ export default function ReceiptPreview({
               <p className="text-gray-500 text-center py-2">No line items</p>
             ) : (
               data.items.map((item, idx) => {
-                const total = lineTotal(item.qty, item.unitPrice);
+                const free = item.free === true || Number(item.discountPercent) >= 100;
+                const total = free ? 0 : lineTotal(item.qty, item.unitPrice);
                 return (
                   <div key={`line-${idx}`} className="grid grid-cols-[minmax(0,1fr)_3.4rem_1.6rem_3.4rem] gap-x-1 items-start py-0.5">
                     <div className="min-w-0 pr-1">
                       <p className="text-gray-900 break-words [overflow-wrap:anywhere] line-clamp-2 leading-snug">
                         {item.name}
+                        {free ? <span className="ml-1 font-semibold">FREE</span> : null}
                       </p>
                       {item.size ? (
                         <p className="text-gray-500 text-[9px] pl-1 leading-tight">{item.size}</p>
@@ -162,13 +201,30 @@ export default function ReceiptPreview({
               </div>
             ))}
             <div className="flex justify-between gap-2 font-bold text-[12px] border-t border-dashed border-gray-400 pt-2 mt-1">
-              <span>{billCheck ? 'សរុប / AMOUNT DUE (USD)' : 'សរុប / TOTAL (USD)'}</span>
+              <span>សរុប / TOTAL (USD)</span>
               <span className="tabular-nums">{formatMoney(data.total, currencySymbol)}</span>
             </div>
-            <div className="flex justify-between gap-2 font-bold text-[12px]">
-              <span>សរុប / TOTAL (KHR)</span>
-              <span className="tabular-nums">{formatChangeRiel(data.total)}</span>
-            </div>
+            {hasDeposit ? (
+              <>
+                <div className="flex justify-between gap-2 font-bold text-[12px]">
+                  <span>កក់ទុក / Deposit</span>
+                  <span className="tabular-nums">−{formatMoney(deposit, currencySymbol)}</span>
+                </div>
+                <div className="flex justify-between gap-2 font-bold text-[12px]">
+                  <span>ត្រូវបង់ / AMOUNT DUE (USD)</span>
+                  <span className="tabular-nums">{formatMoney(amountDue, currencySymbol)}</span>
+                </div>
+                <div className="flex justify-between gap-2 font-bold text-[12px]">
+                  <span>ត្រូវបង់ / AMOUNT DUE (KHR)</span>
+                  <span className="tabular-nums">{formatChangeRiel(amountDue)}</span>
+                </div>
+              </>
+            ) : (
+              <div className="flex justify-between gap-2 font-bold text-[12px]">
+                <span>សរុប / TOTAL (KHR)</span>
+                <span className="tabular-nums">{formatChangeRiel(data.total)}</span>
+              </div>
+            )}
             {(data.tip ?? 0) > 0 ? (
               <div className="flex justify-between gap-2 text-[11px]">
                 <span>ធីប / Tip</span>
@@ -177,13 +233,10 @@ export default function ReceiptPreview({
             ) : null}
             {!billCheck ? (
               <div className="space-y-1 text-[11px] pt-1">
-                {(data.tenders?.length
-                  ? data.tenders
-                  : [{ method: data.method, amount: data.total, cardName: data.cardName, roomNumber: data.roomNumber, entType: data.entType, methodLabel: data.methodLabel }]
-                ).map((tender, index) => (
+                {paidTenders.map((tender, index) => (
                   <div key={`${tender.method}-${index}`} className="flex justify-between gap-2">
                     <span>
-                      {tenderLabel(tender.method, tender.entType, tender.methodLabel)}
+                      {tenderLabel(tender.method, tender.entType, tender.methodLabel, tender.deposit)}
                       {tender.method === 'card' && tender.cardName ? ` ${tender.cardName}` : ''}
                       {tender.method === 'room' && tender.roomNumber ? ` ${tender.roomNumber}` : ''}
                     </span>

@@ -3,13 +3,17 @@
 import React, { useEffect, useState } from 'react';
 import {
   X, Eye, Clock, Users, MapPin, CreditCard, SplitSquareHorizontal, Merge, ArrowLeftRight,
-  Loader2, AlertCircle, Receipt, BedDouble, Banknote, Info,
+  Loader2, AlertCircle, Receipt, Info,
 } from 'lucide-react';
-import { analyticsApi, ordersApi, paymentsApi } from '@/lib/api/client';
-import { formatChangeRiel } from '@/lib/receiptMoney';
+import { analyticsApi, configApi, ordersApi, paymentsApi } from '@/lib/api/client';
 import { visibleTableLabel } from '@/lib/tableName';
 import { entDisplayLabel, isEntMethod } from '@/lib/entPayment';
 import { mergeOrderDetailLayers, normalizeOrderDetailResponse } from '@/lib/api/paymentDetailMapper';
+import { checkPaymentLabel, collectedTenders, compactMethodName } from '@/app/reports/reportDocumentHelpers';
+import { billedLineTotal, isFreeLine } from '@/lib/orderFree';
+import { useAuthRole } from '@/hooks/useAuthUser';
+import { canViewAudit } from '@/lib/navRoles';
+import AuditHistoryPanel from '@/app/audit/AuditHistoryPanel';
 import type {
   AnalyticsTransactionDetail,
   AnalyticsTransactionSplitPart,
@@ -46,22 +50,7 @@ function payName(method?: string | null, entType?: string | null, methodLabel?: 
 }
 
 function paymentMethodLabel(txn: AnalyticsTransactionDetail): string {
-  const m = (txn.method || '').toLowerCase();
-  if ((m.includes('room') || m === 'room') && txn.roomNumber) {
-    return `Room ${txn.roomNumber}`;
-  }
-  if (isEntMethod(txn.method) || txn.entType || isEntMethod(txn.methodLabel)) {
-    return entDisplayLabel(txn.methodLabel || txn.method, txn.entType);
-  }
-  if (m.includes('qr')) return 'QR';
-  if (m.includes('cash')) return 'Cash';
-  if (m.includes('card')) {
-    const parts = ['Card'];
-    if (txn.cardName?.trim()) parts.push(txn.cardName.trim());
-    if (txn.cardNumber?.trim()) parts.push(`Txn ${txn.cardNumber.trim()}`);
-    return parts.join(' · ');
-  }
-  return txn.method || '—';
+  return checkPaymentLabel(txn);
 }
 
 function cardDetailSuffix(cardName?: string | null, cardNumber?: string | null): string {
@@ -101,6 +90,20 @@ export default function OrderDetailModal({
   const [error, setError] = useState<string | null>(null);
   const [txn, setTxn] = useState<AnalyticsTransactionDetail | null>(null);
   const [loadNote, setLoadNote] = useState<string | null>(null);
+  const [timezone, setTimezone] = useState('Asia/Phnom_Penh');
+  const role = useAuthRole();
+  const showAudit = canViewAudit(role);
+
+  useEffect(() => {
+    if (!showAudit) return;
+    let cancelled = false;
+    configApi.get()
+      .then((cfg) => {
+        if (!cancelled && cfg?.timezone) setTimezone(String(cfg.timezone));
+      })
+      .catch(() => { /* keep default */ });
+    return () => { cancelled = true; };
+  }, [showAudit]);
 
   useEffect(() => {
     let cancelled = false;
@@ -200,6 +203,11 @@ export default function OrderDetailModal({
 
   const items = txn?.items ?? [];
   const displayTotal = txn?.total ?? txn?.amount ?? 0;
+  const tenderSlices = txn ? collectedTenders(txn) : [];
+  const depositSlice = tenderSlices.find((slice) => slice.deposit);
+  const remainingSlices = tenderSlices.filter((slice) => !slice.deposit);
+  const amountDue = Number(txn?.amountDue)
+    || remainingSlices.reduce((sum, slice) => sum + slice.amount, 0);
   const legacySplitParts = txn?.split;
   const mergeRecords = txn?.merges ?? [];
   const splitSessions = txn?.splits ?? [];
@@ -222,12 +230,9 @@ export default function OrderDetailModal({
             </div>
             <div className="min-w-0">
               <h2 className="text-base font-bold text-foreground">Order / Payment Detail</h2>
-              <p className="text-sm text-muted-foreground break-words">
+              <p className="text-sm text-muted-foreground">
                 {shownTable}
                 {txn?.orderId ? ` · Order ${txn.orderId}` : ''}
-              </p>
-              <p className="text-xs text-muted-foreground font-mono break-all">
-                Payment {paymentId}
               </p>
               {(showMergeHistory || showSplitHistory || showTransferHistory) && (
                 <div className="flex flex-wrap gap-1 mt-1">
@@ -295,9 +300,7 @@ export default function OrderDetailModal({
                 <InfoChip
                   icon={<CreditCard size={12} />}
                   label="Payment"
-                  value={payments.length > 1
-                    ? payments.map((p) => `${payName(p.method, p.entType, p.methodLabel)}${p.method?.toLowerCase().includes('card') ? cardDetailSuffix(p.cardName, p.cardNumber) : ''} $${Number(p.amount).toFixed(2)}`).join(' · ')
-                    : `${paymentMethodLabel(txn)} · $${displayTotal.toFixed(2)}`}
+                  value={paymentMethodLabel(txn)}
                 />
                 <InfoChip icon={<Clock size={12} />} label="Closed at" value={fmtWhen(txn.closedAt ?? txn.time)} />
                 <InfoChip
@@ -326,21 +329,6 @@ export default function OrderDetailModal({
                     label="Guests"
                     value={String(txn.guestCount ?? txn.covers)}
                   />
-                )}
-                {txn.shiftId && (
-                  <InfoChip icon={<Receipt size={12} />} label="Shift" value={txn.shiftId} />
-                )}
-                {payments.length <= 1 && txn.cashTendered != null && txn.cashTendered > 0 && (
-                  <InfoChip icon={<Banknote size={12} />} label="Cash tendered" value={`$${txn.cashTendered.toFixed(2)}`} />
-                )}
-                {payments.length <= 1 && txn.changeAmount != null && txn.changeAmount > 0 && (
-                  <InfoChip icon={<Banknote size={12} />} label="Change" value={`$${txn.changeAmount.toFixed(2)} · ${formatChangeRiel(txn.changeAmount)}`} />
-                )}
-                {payments.length <= 1 && txn.roomNumber && (
-                  <InfoChip icon={<BedDouble size={12} />} label="Room" value={txn.roomNumber} />
-                )}
-                {payments.length <= 1 && txn.cardName?.trim() && (
-                  <InfoChip icon={<CreditCard size={12} />} label="Card" value={txn.cardName.trim()} />
                 )}
                 {payments.length <= 1 && txn.cardNumber?.trim() && (
                   <InfoChip icon={<CreditCard size={12} />} label="Txn #" value={txn.cardNumber.trim()} />
@@ -383,71 +371,57 @@ export default function OrderDetailModal({
                     && !(txn.discountTotal || txn.discountFood || txn.discountDrink || txn.discountItems)
                     && <Line label="Discount" value={-(txn.discount ?? 0)} />}
                   <Line label="Total" value={displayTotal} bold />
+                  {depositSlice ? (
+                    <Line label={`Deposit ${compactMethodName(depositSlice.method)}`} value={-depositSlice.amount} />
+                  ) : null}
+                  {depositSlice ? (
+                    <Line label="Amount due" value={amountDue} bold />
+                  ) : null}
                   {(txn.tip ?? 0) > 0 && <Line label="Tip" value={txn.tip} />}
                 </section>
               )}
 
-              {payments.length > 0 && (
-                <section className="rounded-xl border border-border bg-muted/10 p-3 space-y-3">
+              {(tenderSlices.length > 0 || payments.length > 0) && (
+                <section className="rounded-xl border border-border bg-muted/10 p-3 space-y-2">
                   <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                    Payments ({payments.length})
+                    Tenders
                   </p>
-                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-                    {payments.map((p, index) => (
-                      <div key={p.paymentId || index} className="rounded-lg border border-border bg-background/50 p-3 space-y-1">
-                        <div className="flex flex-wrap justify-between gap-x-3 gap-y-1">
-                          <span className="font-semibold text-foreground break-words">
-                            {p.guestLabel ? `${p.guestLabel} · ` : `Payment ${index + 1} · `}
-                            {payName(p.method, p.entType, p.methodLabel)}{p.method?.toLowerCase().includes('card') ? cardDetailSuffix(p.cardName, p.cardNumber) : ''}
-                          </span>
-                          <span className="font-bold tabular-nums">${Number(p.amount).toFixed(2)}</span>
+                  <div className="space-y-1.5">
+                    {(tenderSlices.length > 0 ? tenderSlices : payments.map((p) => ({
+                      method: p.method,
+                      amount: Number(p.amount) || 0,
+                      deposit: false,
+                      cardName: p.cardName,
+                      entType: p.entType,
+                    }))).map((slice, index) => {
+                      const pay = payments.find((p) => (p.method || '').toLowerCase().includes((slice.method || '').toLowerCase().split(' ')[0]))
+                        ?? payments[index];
+                      const note = !slice.deposit && pay
+                        ? [
+                            (pay.cashTendered ?? 0) > 0 ? `handed $${Number(pay.cashTendered).toFixed(2)}` : '',
+                            (pay.change ?? 0) > 0 ? `change $${Number(pay.change).toFixed(2)}` : '',
+                            pay.roomNumber ? `room ${pay.roomNumber}` : '',
+                          ].filter(Boolean).join(' · ')
+                        : '';
+                      return (
+                        <div
+                          key={`${slice.method}-${index}`}
+                          className={`flex items-baseline justify-between gap-3 rounded-lg px-3 py-2 ${
+                            slice.deposit
+                              ? 'border border-amber-500/25 bg-amber-500/10'
+                              : 'border border-border bg-background/50'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <p className={`font-medium ${slice.deposit ? 'text-amber-400' : 'text-foreground'}`}>
+                              {compactMethodName(slice.method, { deposit: slice.deposit, cardName: slice.cardName, entType: slice.entType })}
+                            </p>
+                            {note ? <p className="text-[11px] text-muted-foreground">{note}</p> : null}
+                          </div>
+                          <span className="font-semibold tabular-nums shrink-0">${slice.amount.toFixed(2)}</span>
                         </div>
-                        <DetailRow label="Payment id" value={p.paymentId} mono />
-                        <DetailRow label="Time" value={fmtWhen(p.closedAt ?? p.paidAt ?? p.time)} />
-                        {p.type ? <DetailRow label="Type" value={p.type} /> : null}
-                        {p.cardName?.trim() ? <DetailRow label="Card" value={p.cardName.trim()} /> : null}
-                        {p.cardNumber?.trim() ? <DetailRow label="Card number" value={p.cardNumber.trim()} mono /> : null}
-                        {p.roomNumber ? <DetailRow label="Room" value={p.roomNumber} /> : null}
-                        {(p.cashTendered ?? 0) > 0 ? (
-                          <DetailRow label="Cash handed" value={`$${Number(p.cashTendered).toFixed(2)}`} />
-                        ) : null}
-                        {(p.change ?? 0) > 0 ? (
-                          <DetailRow
-                            label="Change"
-                            value={`$${Number(p.change).toFixed(2)} · ${formatChangeRiel(Number(p.change))}`}
-                          />
-                        ) : null}
-                        {(p.tip ?? 0) > 0 ? <DetailRow label="Tip" value={`$${Number(p.tip).toFixed(2)}`} /> : null}
-                        {p.subtotal != null ? <DetailRow label="Subtotal" value={money(p.subtotal)} /> : null}
-                        {p.serviceCharge != null ? <DetailRow label="Service charge" value={money(p.serviceCharge)} /> : null}
-                        {p.vat != null ? <DetailRow label="VAT" value={money(p.vat)} /> : null}
-                        {(p.discountTotal ?? 0) > 0 ? <DetailRow label="Discount total" value={money(-(p.discountTotal ?? 0))} /> : null}
-                        {(p.discountFood ?? 0) > 0 ? <DetailRow label="Discount food" value={money(-(p.discountFood ?? 0))} /> : null}
-                        {(p.discountDrink ?? 0) > 0 ? <DetailRow label="Discount drink" value={money(-(p.discountDrink ?? 0))} /> : null}
-                        {(p.discountItems ?? 0) > 0 ? <DetailRow label="Disc. Items" value={money(-(p.discountItems ?? 0))} /> : null}
-                        {(p.discount ?? 0) > 0
-                          && !(p.discountTotal || p.discountFood || p.discountDrink || p.discountItems)
-                          ? <DetailRow label="Discount" value={money(-(p.discount ?? 0))} />
-                          : null}
-                        {p.splitCount ? (
-                          <DetailRow label="Split" value={`${(p.splitIndex ?? 0) + 1} of ${p.splitCount}`} />
-                        ) : null}
-                        {p.splitItemIds?.length ? (
-                          <DetailRow label="Split item ids" value={p.splitItemIds.join(', ')} mono />
-                        ) : null}
-                        {(p.staffName || p.staffId) ? (
-                          <DetailRow
-                            label="Staff"
-                            value={[p.staffName, p.staffRole, p.staffId].filter(Boolean).join(' · ')}
-                          />
-                        ) : null}
-                        {p.tenderGroupId ? <DetailRow label="Tender group" value={p.tenderGroupId} mono /> : null}
-                        {p.orderId ? <DetailRow label="Order" value={p.orderId} mono /> : null}
-                        {(p.zoneLabel || shownTable !== '—') ? (
-                          <DetailRow label="Place" value={[p.zoneLabel, shownTable !== '—' ? shownTable : ''].filter(Boolean).join(' · ')} />
-                        ) : null}
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </section>
               )}
@@ -535,23 +509,20 @@ export default function OrderDetailModal({
                         {items.map((it) => (
                           <tr key={it.id}>
                             <td className="px-3 py-2 tabular-nums align-top">{it.qty}</td>
-                            <td className="px-3 py-2 align-top break-words">
-                              <p className="font-medium text-foreground">{it.name}</p>
+                            <td className="px-3 py-2 align-top">
+                              <p className="font-medium text-foreground">
+                                {it.name}
+                                {isFreeLine(it) ? (
+                                  <span className="ml-2 text-[10px] font-semibold uppercase tracking-wide text-emerald-500">FREE</span>
+                                ) : null}
+                              </p>
                               {it.khmerName?.trim() ? (
-                                <p className="font-medium text-primary">{it.khmerName}</p>
-                              ) : null}
-                              {it.categoryType ? (
-                                <p className="text-xs text-muted-foreground capitalize">{it.categoryType}</p>
-                              ) : null}
-                              <p className="text-[11px] text-muted-foreground font-mono break-all">Line {it.id}</p>
-                              {it.menuItemId ? (
-                                <p className="text-[11px] text-muted-foreground font-mono break-all">Menu {it.menuItemId}</p>
+                                <p className="text-sm text-primary">{it.khmerName}</p>
                               ) : null}
                               {(it.voidReason || it.voidedByStaffName || it.voidedAt) ? (
-                                <p className="text-xs text-rose-400 break-words">
+                                <p className="text-xs text-rose-400">
                                   Void{it.voidReason ? `: ${it.voidReason}` : ''}
                                   {it.voidedByStaffName ? ` · ${it.voidedByStaffName}` : ''}
-                                  {it.voidedAt ? ` · ${fmtWhen(it.voidedAt)}` : ''}
                                 </p>
                               ) : null}
                             </td>
@@ -559,7 +530,7 @@ export default function OrderDetailModal({
                             <td className="px-3 py-2 align-top break-words">{it.notes?.trim() || '—'}</td>
                             <td className="px-3 py-2 text-right tabular-nums align-top">${Number(it.unitPrice).toFixed(2)}</td>
                             <td className="px-3 py-2 text-right font-semibold tabular-nums align-top">
-                              ${(it.qty * it.unitPrice).toFixed(2)}
+                              ${billedLineTotal(it).toFixed(2)}
                             </td>
                             <td className="px-3 py-2 align-top">{it.status || '—'}</td>
                           </tr>
@@ -572,15 +543,13 @@ export default function OrderDetailModal({
                 <p className="text-sm text-muted-foreground italic">No line items on this record.</p>
               ) : null}
 
-              <section className="rounded-xl border border-border bg-muted/10 p-3 space-y-1">
-                <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Record ids</p>
-                {txn.orderId ? <DetailRow label="Order" value={txn.orderId} mono /> : null}
-                <DetailRow label="Payment" value={paymentId} mono />
-                {txn.tableSessionId ? <DetailRow label="Table session" value={txn.tableSessionId} mono /> : null}
-                {txn.shiftId ? <DetailRow label="Shift" value={txn.shiftId} mono /> : null}
-                {txn.zoneId ? <DetailRow label="Zone id" value={txn.zoneId} mono /> : null}
-                {txn.orderTypeId ? <DetailRow label="Order type id" value={txn.orderTypeId} mono /> : null}
-              </section>
+              {txn.orderId ? (
+                <p className="text-[11px] text-muted-foreground">Order {txn.orderId}</p>
+              ) : null}
+
+              {showAudit && (txn.orderId || orderIdHint) ? (
+                <AuditHistoryPanel orderId={txn.orderId || orderIdHint} timezone={timezone} />
+              ) : null}
             </>
           )}
         </div>
@@ -738,24 +707,9 @@ function LegacySplitPartRow({ part }: { part: AnalyticsTransactionSplitPart }) {
 
 function InfoChip({ icon, label, value }: { icon: React.ReactNode; label: string; value: string }) {
   return (
-    <div className="rounded-lg border border-border bg-muted/10 px-2.5 py-2">
+    <div className="rounded-lg border border-border bg-muted/10 px-2.5 py-2 min-w-0">
       <p className="flex items-center gap-1 text-[10px] text-muted-foreground mb-0.5">{icon}{label}</p>
-      <p className="text-foreground font-medium break-words">{value}</p>
-    </div>
-  );
-}
-
-function money(value: number): string {
-  const n = Number(value);
-  const sign = n < 0 ? '-' : '';
-  return `${sign}$${Math.abs(n).toFixed(2)}`;
-}
-
-function DetailRow({ label, value, mono }: { label: string; value: string; mono?: boolean }) {
-  return (
-    <div className="flex flex-wrap justify-between gap-x-3 gap-y-0.5 text-sm">
-      <span className="text-muted-foreground">{label}</span>
-      <span className={`text-foreground text-right break-all ${mono ? 'font-mono text-xs' : ''}`}>{value}</span>
+      <p className="text-foreground font-medium truncate" title={value}>{value}</p>
     </div>
   );
 }

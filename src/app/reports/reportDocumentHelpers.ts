@@ -1,12 +1,16 @@
+import { depositTenderLabel } from '@/lib/bookingDeposit';
 import { lineTotal } from '@/lib/receiptMoney';
+import { billedLineTotal, isFreeLine, soldCategoryBucket } from '@/lib/orderFree';
 import { normalizeCategoryType } from '@/lib/menuCategory';
 import { visibleTableLabel } from '@/lib/tableName';
 import { entDisplayLabel, isEntMethod } from '@/lib/entPayment';
 import type {
+  AnalyticsSummary,
   AnalyticsTransactionDetail,
   ApiMenuItem,
   MenuCategory,
   MenuCategoryType,
+  OrderDetailsPayment,
   OrderItem,
 } from '@/lib/api/types';
 
@@ -114,12 +118,12 @@ export { isEntMethod } from '@/lib/entPayment';
 
 /** ENT is listed on the report and left out of every money total. */
 function entTenderAmount(detail: AnalyticsTransactionDetail): number {
-  const payments = detail.payments ?? [];
-  if (payments.length > 0) {
+  const slices = collectedTenders(detail);
+  if (slices.length > 0) {
     return roundReportMoney(
-      payments
-        .filter((payment) => isEntMethod(payment.method))
-        .reduce((sum, payment) => sum + paymentTenderAmount(payment), 0),
+      slices
+        .filter((slice) => !slice.deposit && isEntMethod(slice.method))
+        .reduce((sum, slice) => sum + slice.amount, 0),
     );
   }
   return isEntMethod(detail.method) ? collectedTotal(detail) : 0;
@@ -134,11 +138,83 @@ export function reportRevenueShare(detail: AnalyticsTransactionDetail): number {
   return Math.max(0, collected - ent) / collected;
 }
 
-/** Cash actually taken: every tender on the check. */
+export interface CollectedTenderSlice {
+  method: string;
+  amount: number;
+  deposit: boolean;
+  cardName?: string | null;
+  entType?: string | null;
+}
+
+function remainingCollected(payment: OrderDetailsPayment, deposit: number): number {
+  const total = roundReportMoney(Number(payment.amount ?? 0));
+  if (deposit <= 0) return Math.max(0, total);
+  if (payment.tenderGroupId) return Math.max(0, total);
+  const due = payment.amountDue;
+  if (due != null && Number.isFinite(Number(due))) {
+    const amountDue = roundReportMoney(Number(due));
+    if (Math.abs(total - (amountDue + deposit)) <= 0.02) {
+      return Math.max(0, amountDue);
+    }
+  }
+  return roundReportMoney(Math.max(0, total - deposit));
+}
+
+/** Deposit (QR $20) + remaining tenders (Cash $88). Never counts the bill twice. */
+export function collectedTenders(detail: AnalyticsTransactionDetail): CollectedTenderSlice[] {
+  const fallback: OrderDetailsPayment = {
+    paymentId: detail.paymentId,
+    method: detail.method,
+    amount: Number(detail.total ?? detail.amount ?? 0),
+    time: detail.time ?? '',
+    cardName: detail.cardName,
+    entType: detail.entType,
+    deposit: detail.deposit,
+    depositMethod: detail.depositMethod,
+    amountDue: detail.amountDue,
+  };
+  const payments = detail.payments?.length ? detail.payments : [fallback];
+  const checkDeposit = roundReportMoney(Number(detail.deposit ?? 0));
+  const slices: CollectedTenderSlice[] = [];
+  let depositAdded = false;
+  for (const payment of payments) {
+    const ownDeposit = roundReportMoney(Number(payment.deposit ?? 0));
+    const deposit = ownDeposit > 0 ? ownDeposit : (!depositAdded ? checkDeposit : 0);
+    if (!depositAdded && deposit > 0) {
+      slices.push({
+        method: String(payment.depositMethod || detail.depositMethod || 'deposit'),
+        amount: deposit,
+        deposit: true,
+      });
+      depositAdded = true;
+    }
+    const remaining = remainingCollected(payment, ownDeposit > 0 || depositAdded ? deposit : 0);
+    if (remaining > 0) {
+      slices.push({
+        method: String(payment.method || ''),
+        amount: remaining,
+        deposit: false,
+        cardName: payment.cardName,
+        entType: payment.entType,
+      });
+    }
+  }
+  return slices;
+}
+
+export function isDepositDetailLabel(name?: string | null): boolean {
+  return /^\s*deposit\b/i.test(String(name ?? ''));
+}
+
+export function depositDetailLabel(method?: string | null): string {
+  return depositTenderLabel(method);
+}
+
+/** Cash actually taken: deposit method + remaining tenders. */
 export function collectedTotal(detail: AnalyticsTransactionDetail): number {
-  const payments = detail.payments ?? [];
-  if (payments.length > 0) {
-    return roundReportMoney(payments.reduce((sum, payment) => sum + paymentTenderAmount(payment), 0));
+  const slices = collectedTenders(detail);
+  if (slices.length > 0) {
+    return roundReportMoney(slices.reduce((sum, slice) => sum + slice.amount, 0));
   }
   return roundReportMoney(Number(detail.total ?? detail.amount ?? 0));
 }
@@ -170,6 +246,32 @@ export function settleCheckFinancials(
 export interface CategoryTypeSalesTotals {
   food: number;
   drink: number;
+  foodQty: number;
+  drinkQty: number;
+  freeQty: number;
+}
+
+export interface SoldItemRow {
+  name: string;
+  category: 'Food' | 'Drink';
+  qty: number;
+  freeQty: number;
+  revenue: number;
+}
+
+/** Prefer GET /analytics/summary foodSales / drinkSales / freeQty over mixed line totals. */
+export function applySummaryCategorySales(
+  derived: CategoryTypeSalesTotals,
+  summary?: Pick<AnalyticsSummary, 'foodSales' | 'drinkSales' | 'foodQty' | 'drinkQty' | 'freeQty'> | null,
+): CategoryTypeSalesTotals {
+  if (!summary) return derived;
+  return {
+    food: summary.foodSales ?? derived.food,
+    drink: summary.drinkSales ?? derived.drink,
+    foodQty: Math.max(Number(summary.foodQty) || 0, derived.foodQty),
+    drinkQty: Math.max(Number(summary.drinkQty) || 0, derived.drinkQty),
+    freeQty: Math.max(Number(summary.freeQty) || 0, derived.freeQty),
+  };
 }
 
 export interface MenuCategoryLookup {
@@ -221,6 +323,8 @@ export interface ReportLineItemLike {
   menuItemId?: string;
   categoryId?: string;
   categoryType?: MenuCategoryType;
+  free?: boolean;
+  discountPercent?: number;
 }
 
 function resolveLineCategoryType(
@@ -247,33 +351,54 @@ function resolveLineCategoryType(
   return lookup.menuNameToType[normalizeReportItemName(item.name)];
 }
 
-/** Sum line-item sales (excludes voided) by food vs drink. */
+const EMPTY_CATEGORY_SALES: CategoryTypeSalesTotals = {
+  food: 0,
+  drink: 0,
+  foodQty: 0,
+  drinkQty: 0,
+  freeQty: 0,
+};
+
+/** Sum line-item sales (excludes voided and FREE money) by food vs drink. */
 export function aggregateSalesFromLineItems(
   items: ReportLineItemLike[],
   lookup: MenuCategoryLookup | undefined,
 ): CategoryTypeSalesTotals {
-  let food = 0;
-  let drink = 0;
-  if (!lookup) return { food, drink };
+  const totals = { ...EMPTY_CATEGORY_SALES };
 
   for (const item of items) {
     if (item.status === 'Voided') continue;
-    const categoryType = resolveLineCategoryType(item, lookup);
-    const amount = lineTotal(item.qty ?? 1, item.unitPrice ?? 0);
-    if (categoryType === 'food') food += amount;
-    else if (categoryType === 'drink') drink += amount;
+    const qty = Number(item.qty) || 0;
+    const categoryType = lookup
+      ? resolveLineCategoryType(item, lookup)
+      : normalizeCategoryType(item.categoryType);
+    const free = isFreeLine(item);
+    if (free) totals.freeQty += qty;
+    if (categoryType === 'food') {
+      totals.foodQty += qty;
+      if (!free) totals.food += billedLineTotal(item);
+    } else if (categoryType === 'drink') {
+      totals.drinkQty += qty;
+      if (!free) totals.drink += billedLineTotal(item);
+    }
   }
 
-  return { food, drink };
+  return totals;
 }
 
 function paymentLevelCategorySales(detail: AnalyticsTransactionDetail): CategoryTypeSalesTotals {
   const raw = detail as unknown as Record<string, unknown>;
   const food = Number(raw.foodSubtotal ?? raw.food_subtotal ?? raw.foodSales ?? raw.food_sales ?? 0);
   const drink = Number(raw.drinkSubtotal ?? raw.drink_subtotal ?? raw.drinkSales ?? raw.drink_sales ?? 0);
+  const foodQty = Number(raw.foodQty ?? raw.food_qty ?? 0);
+  const drinkQty = Number(raw.drinkQty ?? raw.drink_qty ?? 0);
+  const freeQty = Number(raw.freeQty ?? raw.free_qty ?? 0);
   return {
     food: Number.isFinite(food) ? food : 0,
     drink: Number.isFinite(drink) ? drink : 0,
+    foodQty: Number.isFinite(foodQty) ? foodQty : 0,
+    drinkQty: Number.isFinite(drinkQty) ? drinkQty : 0,
+    freeQty: Number.isFinite(freeQty) ? freeQty : 0,
   };
 }
 
@@ -282,24 +407,71 @@ export function aggregateSalesByCategoryType(
   details: AnalyticsTransactionDetail[],
   lookup: MenuCategoryLookup | undefined,
 ): CategoryTypeSalesTotals {
-  let food = 0;
-  let drink = 0;
+  const totals = { ...EMPTY_CATEGORY_SALES };
 
   for (const d of uniqueChecks(details)) {
     const share = reportRevenueShare(d);
+    const fromLines = aggregateSalesFromLineItems(orderItems(d), lookup);
+    // Qty is pieces sold — never scale by ENT/tender share (that was turning 12 into 1).
+    totals.foodQty += fromLines.foodQty;
+    totals.drinkQty += fromLines.drinkQty;
+    totals.freeQty += fromLines.freeQty;
     if (share <= 0) continue;
     const fromPayment = paymentLevelCategorySales(d);
     if (fromPayment.food > 0 || fromPayment.drink > 0) {
-      food += fromPayment.food * share;
-      drink += fromPayment.drink * share;
-      continue;
+      totals.food += fromPayment.food * share;
+      totals.drink += fromPayment.drink * share;
+    } else {
+      totals.food += fromLines.food * share;
+      totals.drink += fromLines.drink * share;
     }
-    const fromLines = aggregateSalesFromLineItems(orderItems(d), lookup);
-    food += fromLines.food * share;
-    drink += fromLines.drink * share;
   }
 
-  return { food, drink };
+  return totals;
+}
+
+/** Sold-item list for reports / Excel. FREE stays in the list with $0 revenue. */
+export function aggregateSoldItems(
+  details: AnalyticsTransactionDetail[],
+  lookup: MenuCategoryLookup | undefined,
+): SoldItemRow[] {
+  const map = new Map<string, SoldItemRow>();
+  for (const d of uniqueChecks(details)) {
+    const share = reportRevenueShare(d);
+    for (const item of orderItems(d)) {
+      if (item.status === 'Voided') continue;
+      const bucket = soldCategoryBucket(item.categoryType)
+        ?? (lookup ? soldCategoryBucket(resolveLineCategoryType(item, lookup)) : null)
+        ?? 'Food';
+      const qty = Math.max(0, Number(item.qty) || 0);
+      if (qty <= 0) continue;
+      const freeQty = isFreeLine(item) ? qty : 0;
+      const revenue = share > 0 ? billedLineTotal(item) * share : 0;
+      const key = `${bucket}|${String(item.name ?? '').trim().toLowerCase()}`;
+      const prev = map.get(key);
+      if (prev) {
+        prev.qty += qty;
+        prev.freeQty += freeQty;
+        prev.revenue += revenue;
+      } else {
+        map.set(key, {
+          name: String(item.name ?? 'Item').trim() || 'Item',
+          category: bucket,
+          qty,
+          freeQty,
+          revenue,
+        });
+      }
+    }
+  }
+  return [...map.values()]
+    .map((row) => ({
+      ...row,
+      qty: Math.round(row.qty * 100) / 100,
+      freeQty: Math.round(row.freeQty * 100) / 100,
+      revenue: Math.round(row.revenue * 100) / 100,
+    }))
+    .sort((a, b) => a.category.localeCompare(b.category) || b.qty - a.qty || a.name.localeCompare(b.name));
 }
 
 export function aggregateFinancials(
@@ -345,38 +517,47 @@ export interface PaymentBreakdownRow {
   totalAfterDiscount: number;
 }
 
+function addBreakdownAmount(
+  map: Map<string, { orders: number; total: number; totalAfterDiscount: number }>,
+  key: string,
+  amount: number,
+) {
+  if (!key || key === '—') return;
+  const prev = map.get(key) ?? { orders: 0, total: 0, totalAfterDiscount: 0 };
+  prev.orders += 1;
+  prev.total += amount;
+  prev.totalAfterDiscount += amount;
+  map.set(key, prev);
+}
+
+function rowsFromBreakdownMap(
+  map: Map<string, { orders: number; total: number; totalAfterDiscount: number }>,
+): PaymentBreakdownRow[] {
+  return Array.from(map.entries())
+    .map(([method, v]) => ({
+      method,
+      orders: v.orders,
+      total: roundReportMoney(v.total),
+      totalAfterDiscount: roundReportMoney(v.totalAfterDiscount),
+    }))
+    .sort((a, b) => b.totalAfterDiscount - a.totalAfterDiscount);
+}
+
 export function paymentMethodBreakdown(details: AnalyticsTransactionDetail[]): PaymentBreakdownRow[] {
-  const map = new Map<string, { orders: number; total: number; totalAfterDiscount: number }>();
+  const methods = new Map<string, { orders: number; total: number; totalAfterDiscount: number }>();
   for (const detail of uniqueChecks(details)) {
-    const payments = detail.payments?.length
-      ? detail.payments
-      : [{ method: detail.method, amount: chargedTotal(detail), cardName: detail.cardName, entType: detail.entType }];
-    for (const payment of payments) {
-      const key = tenderDisplayName(payment.method, payment.cardName, payment.entType);
-      if (key === '—') continue;
-      const prev = map.get(key) ?? { orders: 0, total: 0, totalAfterDiscount: 0 };
-      const amount = roundReportMoney(Number(payment.amount ?? 0));
-      prev.orders += 1;
-      prev.total += amount;
-      prev.totalAfterDiscount += amount;
-      map.set(key, prev);
+    for (const slice of collectedTenders(detail)) {
+      const amount = roundReportMoney(slice.amount);
+      const key = tenderDisplayName(slice.method, slice.cardName, slice.entType);
+      addBreakdownAmount(methods, key, amount);
     }
   }
-  return withEntTotalRow(
-    Array.from(map.entries())
-      .map(([method, v]) => ({
-        method,
-        orders: v.orders,
-        total: roundReportMoney(v.total),
-        totalAfterDiscount: roundReportMoney(v.totalAfterDiscount),
-      }))
-      .sort((a, b) => b.totalAfterDiscount - a.totalAfterDiscount),
-  );
+  return withEntTotalRow(rowsFromBreakdownMap(methods));
 }
 
 function isGenericEntLabel(name?: string | null): boolean {
   const n = (name ?? '').trim().toLowerCase();
-  return n === 'ent' || n === 'entertainment';
+  return n === 'ent' || n === 'entertainment' || n === 'total ent';
 }
 
 /** Keep the original ENT total row, then the ENT types. Totals still skip every ENT line. */
@@ -386,22 +567,26 @@ function withEntTotalRow(rows: PaymentBreakdownRow[]): PaymentBreakdownRow[] {
   const others = rows.filter((row) => !isEntMethod(row.method));
   const typed = entRows.filter((row) => !isGenericEntLabel(row.method));
   const generic = entRows.find((row) => isGenericEntLabel(row.method));
-  const entTotal: PaymentBreakdownRow = generic ?? {
-    method: 'ENT',
+  const summed: PaymentBreakdownRow = {
+    method: 'Total ENT',
     orders: typed.reduce((sum, row) => sum + row.orders, 0),
     total: roundReportMoney(typed.reduce((sum, row) => sum + row.total, 0)),
     totalAfterDiscount: roundReportMoney(typed.reduce((sum, row) => sum + row.totalAfterDiscount, 0)),
   };
+  const entTotal: PaymentBreakdownRow = generic
+    ? { ...generic, method: 'Total ENT' }
+    : summed;
   return [...others, entTotal, ...typed.filter((row) => row !== generic)];
 }
 
-/** Prefer GET /api/analytics/payment-breakdown. Drop a generic Card row when Visa/Amex/… are already listed. */
+/** Prefer GET /api/analytics/payment-breakdown as-is. Do not regroup payment.total. */
 export function paymentRowsFromApi(
   rows: { name: string; value: number; method?: string | null; cardName?: string | null; entType?: string | null }[],
   details: AnalyticsTransactionDetail[],
 ): PaymentBreakdownRow[] {
   const brands = rows.some((row) => (row.method ?? '').toLowerCase() === 'card' && row.cardName);
-  const counts = new Map(paymentMethodBreakdown(details).map((row) => [row.method, row.orders]));
+  const fromChecks = paymentMethodBreakdown(details);
+  const counts = new Map(fromChecks.map((row) => [row.method, row.orders]));
   return withEntTotalRow(
     rows
       .filter((row) => {
@@ -514,6 +699,7 @@ export interface ReportGridRow {
   qty: number;
   unitPrice: number;
   itemTotal: number;
+  free?: boolean;
   subtotal: number;
   serviceCharge: number;
   vat: number;
@@ -524,6 +710,8 @@ export interface ReportGridRow {
   tip: number;
   discountParts: ReportDiscountPart[];
   payment: string;
+  deposit?: number;
+  amountDue?: number;
   cardName: string;
   cardNumber: string;
   status: string;
@@ -553,10 +741,11 @@ function mergeLineItemsForReport(items: OrderItem[]): {
   qty: number;
   unitPrice: number;
   itemTotal: number;
+  free: boolean;
 }[] {
   const map = new Map<
     string,
-    { key: string; itemName: string; qty: number; unitPrice: number; itemTotal: number }
+    { key: string; itemName: string; qty: number; unitPrice: number; itemTotal: number; free: boolean }
   >();
 
   for (const item of items) {
@@ -566,12 +755,13 @@ function mergeLineItemsForReport(items: OrderItem[]): {
     const name = String(item.name ?? '').trim();
     const size = String(item.size ?? '').trim();
     const unitPrice = Number(item.unitPrice ?? 0);
+    const free = isFreeLine(item);
     const displayName = size ? `${name} (${size})` : name;
     const mergeKey = menuItemId
-      ? `mid:${menuItemId}|${unitPrice.toFixed(2)}`
-      : `lbl:${displayName.toLowerCase()}|${unitPrice.toFixed(2)}`;
+      ? `mid:${menuItemId}|${unitPrice.toFixed(2)}|${free ? 'free' : 'paid'}`
+      : `lbl:${displayName.toLowerCase()}|${unitPrice.toFixed(2)}|${free ? 'free' : 'paid'}`;
     const qty = item.qty ?? 1;
-    const addTotal = lineTotal(qty, unitPrice);
+    const addTotal = billedLineTotal(item);
     const prev = map.get(mergeKey);
     if (prev) {
       prev.qty += qty;
@@ -583,6 +773,7 @@ function mergeLineItemsForReport(items: OrderItem[]): {
         qty,
         unitPrice,
         itemTotal: addTotal,
+        free,
       });
     }
   }
@@ -617,6 +808,13 @@ export function checkKey(detail: {
   return `pay:${detail.paymentId ?? ''}`;
 }
 
+function soldQtyScore(detail: AnalyticsTransactionDetail): number {
+  const qty = (detail.items ?? [])
+    .filter((item) => item.status !== 'Voided')
+    .reduce((sum, item) => sum + (Number(item.qty) || 0), 0);
+  return qty * 10 + (detail.items?.length ?? 0) + (Number(detail.subtotal ?? 0) > 0 ? 1 : 0);
+}
+
 function mergePaymentLists(
   primary: AnalyticsTransactionDetail['payments'],
   extra: AnalyticsTransactionDetail['payments'],
@@ -640,44 +838,78 @@ export function uniqueChecks(details: AnalyticsTransactionDetail[]): AnalyticsTr
       map.set(key, detail);
       continue;
     }
-    const prevScore = (prev.items?.length ?? 0) + (Number(prev.subtotal ?? 0) > 0 ? 10 : 0);
-    const nextScore = (detail.items?.length ?? 0) + (Number(detail.subtotal ?? 0) > 0 ? 10 : 0);
+    const prevScore = soldQtyScore(prev);
+    const nextScore = soldQtyScore(detail);
     const keep = nextScore > prevScore ? detail : prev;
     const other = keep === detail ? prev : detail;
     map.set(key, {
       ...keep,
+      items: keep.items?.length ? keep.items : other.items,
       payments: mergePaymentLists(keep.payments, other.payments),
     });
   }
   return Array.from(map.values());
 }
 
-export function tenderDisplayName(method?: string | null, cardName?: string | null, entType?: string | null): string {
+function methodBaseName(method?: string | null, cardName?: string | null, entType?: string | null): string {
   const raw = (method ?? '').trim();
   const lower = raw.toLowerCase();
   if (lower.includes('visa')) return 'Visa';
   if (lower.includes('amex') || lower.includes('american')) return 'Amex';
   if (lower.includes('master')) return 'Master';
   if (lower.includes('union')) return 'Union';
-  if (lower.includes('card')) {
-    const brand = cardName?.trim();
-    return brand || 'Card';
-  }
+  if (lower.includes('card')) return cardName?.trim() || 'Card';
   if (lower.includes('cash')) return 'Cash';
   if (lower.includes('qr')) return 'QR';
   if (lower.includes('room')) return 'Room';
   if (isEntMethod(raw) || entType) return entDisplayLabel(raw, entType);
-  return raw || '—';
+  const cleaned = raw.replace(/\(.*?\)/g, '').replace(/\$?\d+(?:\.\d+)?/g, '').trim();
+  return cleaned || raw || '—';
 }
 
-export function checkPaymentLabel(detail: AnalyticsTransactionDetail): string {
-  const payments = detail.payments ?? [];
-  if (payments.length > 1) {
-    return payments
-      .map((payment) => `${tenderDisplayName(payment.method, payment.cardName, payment.entType)} ${formatReportMoney(Number(payment.amount ?? 0))}`)
-      .join(', ');
+/** One short token: QR, Cash, Visa, QR dep. Never includes amounts. */
+export function compactMethodName(
+  method?: string | null,
+  opts?: { deposit?: boolean; cardName?: string | null; entType?: string | null },
+): string {
+  const raw = (method ?? '').trim();
+  if (!raw) return '—';
+  if (raw.includes('+') || raw.includes(',')) {
+    return compactPaymentFromMixed(raw);
   }
-  return tenderDisplayName(detail.method, detail.cardName, detail.entType);
+  const deposit = Boolean(opts?.deposit) || /\bdeposit\b/i.test(raw);
+  const base = methodBaseName(raw, opts?.cardName, opts?.entType);
+  if (deposit && !/\bdep\b/i.test(base)) return `${base} dep`;
+  return base;
+}
+
+function compactPaymentFromMixed(raw: string): string {
+  const parts = raw
+    .split(/\s*[+,]\s*/)
+    .map((part) => compactMethodName(part))
+    .filter((part) => part && part !== '—');
+  return [...new Set(parts)].join(' + ') || '—';
+}
+
+export function tenderDisplayName(method?: string | null, cardName?: string | null, entType?: string | null): string {
+  return compactMethodName(method, { cardName, entType });
+}
+
+/** Grid / chip: QR dep + Cash. Amounts live in Total / Deposit / Due. */
+export function checkPaymentLabel(detail: AnalyticsTransactionDetail): string {
+  const slices = collectedTenders(detail);
+  if (slices.length > 0) {
+    const names = slices.map((slice) => compactMethodName(slice.method, {
+      deposit: slice.deposit,
+      cardName: slice.cardName,
+      entType: slice.entType,
+    }));
+    return names.filter(Boolean).join(' + ') || '—';
+  }
+  return compactMethodName(detail.method, {
+    cardName: detail.cardName,
+    entType: detail.entType,
+  });
 }
 
 export function buildReportGridRows(
@@ -716,6 +948,10 @@ export function buildReportGridRows(
       tip: Number(d.tip ?? 0) || 0,
       discountParts: discountParts(d),
       payment: checkPaymentLabel(d),
+      deposit: Number(d.deposit) > 0 ? roundReportMoney(Number(d.deposit)) : undefined,
+      amountDue: d.amountDue != null && Number.isFinite(Number(d.amountDue))
+        ? roundReportMoney(Number(d.amountDue))
+        : undefined,
       cardName: (d.payments ?? []).map((p) => p.cardName?.trim()).filter(Boolean).join(', ')
         || d.cardName?.trim()
         || '',
@@ -740,6 +976,7 @@ export function buildReportGridRows(
         qty: 0,
         unitPrice: 0,
         itemTotal: 0,
+        free: false,
         isOrderSummaryOnly: true,
       });
       continue;
@@ -756,6 +993,7 @@ export function buildReportGridRows(
         qty: 0,
         unitPrice: 0,
         itemTotal: 0,
+        free: false,
         isOrderSummaryOnly: true,
       });
       continue;
@@ -765,10 +1003,11 @@ export function buildReportGridRows(
       rows.push({
         key: `${d.paymentId}-${line.key}`,
         ...base,
-        itemName: line.itemName,
+        itemName: line.free ? `${line.itemName} · FREE` : line.itemName,
         qty: line.qty,
         unitPrice: line.unitPrice,
         itemTotal: line.itemTotal,
+        free: line.free,
         subtotal: isLast ? base.subtotal : 0,
         serviceCharge: isLast ? base.serviceCharge : 0,
         vat: isLast ? base.vat : 0,
@@ -832,6 +1071,7 @@ export function buildShopReportCsv(
   menuLookup?: MenuCategoryLookup,
   paymentBreakdown?: { name: string; value: number; method?: string | null; cardName?: string | null; entType?: string | null }[],
   rates: ReportRates = DEFAULT_REPORT_RATES,
+  summaryMix?: Pick<AnalyticsSummary, 'foodSales' | 'drinkSales' | 'foodQty' | 'drinkQty' | 'freeQty'> | null,
 ): string {
   const lines: string[] = [];
   const checks = uniqueChecks(orderDetails);
@@ -861,9 +1101,29 @@ export function buildShopReportCsv(
   lines.push(csvRow(['Summary']));
   lines.push(csvRow(['Total Orders', totalOrders]));
   lines.push(csvRow(['Total Guests', totalGuests]));
-  const categorySales = aggregateSalesByCategoryType(orderDetails, menuLookup);
+  const categorySales = applySummaryCategorySales(
+    aggregateSalesByCategoryType(orderDetails, menuLookup),
+    summaryMix,
+  );
   lines.push(csvRow(['Total Food Sales', moneyCsv(categorySales.food)]));
+  lines.push(csvRow(['Food qty', Math.round(categorySales.foodQty)]));
   lines.push(csvRow(['Total Drink Sales', moneyCsv(categorySales.drink)]));
+  lines.push(csvRow(['Drink qty', Math.round(categorySales.drinkQty)]));
+  lines.push(csvRow(['Free items', Math.round(categorySales.freeQty)]));
+  lines.push('');
+
+  const soldItems = aggregateSoldItems(orderDetails, menuLookup);
+  lines.push(csvRow(['Items sold']));
+  lines.push(csvRow(['Category', 'Item', 'Qty', 'Free qty', 'Amount']));
+  for (const row of soldItems.filter((i) => i.category === 'Food')) {
+    lines.push(csvRow(['Food', row.name, row.qty, row.freeQty, moneyCsv(row.revenue)]));
+  }
+  lines.push(csvRow(['Food total', '', Math.round(categorySales.foodQty), soldItems.filter((i) => i.category === 'Food').reduce((s, i) => s + i.freeQty, 0), moneyCsv(categorySales.food)]));
+  lines.push('');
+  for (const row of soldItems.filter((i) => i.category === 'Drink')) {
+    lines.push(csvRow(['Drink', row.name, row.qty, row.freeQty, moneyCsv(row.revenue)]));
+  }
+  lines.push(csvRow(['Drink total', '', Math.round(categorySales.drinkQty), soldItems.filter((i) => i.category === 'Drink').reduce((s, i) => s + i.freeQty, 0), moneyCsv(categorySales.drink)]));
   lines.push('');
 
   lines.push(csvRow(['Financial Summary']));
@@ -912,6 +1172,7 @@ export function buildShopReportCsv(
       'Qty',
       'Price',
       'Item Total',
+      'FREE',
       'Subtotal',
       'Service Charge',
       'VAT',
@@ -921,6 +1182,8 @@ export function buildShopReportCsv(
       'Discount Type',
       'Discount Amount',
       'Payment',
+      'Deposit',
+      'Amount due',
       'Card Name',
       'Txn',
       'Status',
@@ -945,6 +1208,7 @@ export function buildShopReportCsv(
         row.qty || '',
         row.qty ? moneyCsv(row.unitPrice) : '',
         row.qty ? moneyCsv(row.itemTotal) : '',
+        row.free ? 'FREE' : '',
         showFin ? moneyCsv(row.subtotal) : '',
         showFin ? moneyCsv(row.serviceCharge) : '',
         showFin ? moneyCsv(row.vat) : '',
@@ -954,6 +1218,8 @@ export function buildShopReportCsv(
         row.discountParts.map((p) => p.type).join('\n'),
         row.discountParts.map((p) => moneyCsv(p.amount)).join('\n'),
         row.payment,
+        row.deposit != null ? moneyCsv(row.deposit) : '',
+        row.amountDue != null ? moneyCsv(row.amountDue) : '',
         row.cardName,
         row.cardNumber,
         row.status,

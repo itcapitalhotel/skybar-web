@@ -6,9 +6,11 @@ import TopNav from '@/components/TopNav';
 import LockModal from '@/components/LockModal';
 import { useBookingReminder } from '@/components/BookingReminderToast';
 import { formatArrivalTime } from '@/lib/bookingReminders';
-import { CalendarDays, Plus, Phone, User, FileText, X, CheckCircle, MapPin, Search, Trash2, Edit3, Users, Bell, BellOff, Clock } from 'lucide-react';
+import { CalendarDays, Plus, Phone, User, FileText, X, CheckCircle, MapPin, Search, Trash2, Edit3, Users, Bell, BellOff, Clock, Banknote } from 'lucide-react';
+import { toast } from 'sonner';
 import { bookingsApi, tablesApi, zonesApi } from '@/lib/api/client';
-import type { Booking, BookingStatus, CreateBookingRequest, UpdateBookingRequest, TableData, ZoneData } from '@/lib/api/types';
+import type { Booking, BookingStatus, CreateBookingRequest, DepositMethod, UpdateBookingRequest, TableData, ZoneData } from '@/lib/api/types';
+import { DEPOSIT_METHODS, parseDepositAmount } from '@/lib/bookingDeposit';
 import { localDateString, tableHasUpcomingBooking } from '@/lib/bookingTableStatus';
 import { findZone } from '@/lib/zoneResolve';
 import { useAuthRole } from '@/hooks/useAuthUser';
@@ -27,19 +29,24 @@ const EMPTY_FORM = {
   tableId: '',
   guestName: '',
   phone: '',
+  email: '',
   notes: '',
   partySize: '2',
   date: localDateString(),
   time: '20:00',
   zonePreference: 'any',
   reminderEnabled: true,
+  depositAmount: '',
+  depositMethod: '' as '' | DepositMethod,
   status: 'upcoming' as BookingStatus,
 };
 
 const STATUS_LABEL: Record<BookingStatus, string> = {
   upcoming: 'Upcoming',
   seated: 'Seated',
+  completed: 'Completed',
   cancelled: 'Cancelled',
+  no_show: 'No-show',
 };
 
 export default function TableBookingsPage() {
@@ -116,12 +123,17 @@ export default function TableBookingsPage() {
       tableId: b.tableId,
       guestName: b.guestName,
       phone: b.phone,
+      email: b.email ?? '',
       notes: b.notes,
       partySize: String(b.partySize),
-      date: b.date,
+      date: String(b.date ?? '').slice(0, 10),
       time: b.time,
       zonePreference: (b as any).zonePreference || 'any',
       reminderEnabled: (b as any).reminderEnabled !== false,
+      depositAmount: Number(b.depositAmount) > 0 ? String(Number(b.depositAmount).toFixed(2)) : '',
+      depositMethod: b.depositMethod === 'cash' || b.depositMethod === 'card' || b.depositMethod === 'qr'
+        ? b.depositMethod
+        : '',
       status: b.status,
     });
     setEditingId(b.id);
@@ -145,6 +157,16 @@ export default function TableBookingsPage() {
 
   const handleSubmit = async () => {
     if (!form.tableId || !form.guestName || !form.phone) return;
+    const depositAmount = parseDepositAmount(form.depositAmount);
+    if (depositAmount > 0 && !form.depositMethod) {
+      toast.error('Choose cash, card, or QR for the deposit');
+      return;
+    }
+    const depositFields = {
+      ...(form.email.trim() ? { email: form.email.trim() } : {}),
+      depositAmount,
+      ...(depositAmount > 0 && form.depositMethod ? { depositMethod: form.depositMethod } : {}),
+    };
     if (editingId) {
       const previous = bookings.find(b => b.id === editingId);
       const payload: UpdateBookingRequest = {
@@ -155,12 +177,16 @@ export default function TableBookingsPage() {
         partySize: parseInt(form.partySize),
         date: form.date,
         time: form.time,
+        zonePreference: form.zonePreference !== 'any' ? form.zonePreference : undefined,
+        reminderEnabled: form.reminderEnabled,
+        ...depositFields,
       };
       try {
         let updated = await bookingsApi.update(editingId, payload);
         if (previous && form.status !== previous.status) {
-          if (form.status === 'seated') updated = await bookingsApi.seat(editingId);
+          if (form.status === 'seated') updated = await bookingsApi.seat(editingId, form.tableId);
           else if (form.status === 'cancelled') updated = await bookingsApi.cancel(editingId);
+          else if (form.status === 'no_show') updated = await bookingsApi.noShow(editingId);
           else updated = await bookingsApi.update(editingId, { status: 'upcoming' });
         }
         const nextBookings = bookings.map(b => b.id === editingId ? { ...updated, zonePreference: form.zonePreference, reminderEnabled: form.reminderEnabled, status: updated.status || form.status } as Booking : b);
@@ -177,6 +203,7 @@ export default function TableBookingsPage() {
         setBookings(prev => prev.map(b => b.id === editingId ? {
           ...b, tableId: form.tableId, guestName: form.guestName, phone: form.phone,
           notes: form.notes, partySize: parseInt(form.partySize), date: form.date, time: form.time,
+          email: form.email, depositAmount, depositMethod: form.depositMethod || null,
           zonePreference: form.zonePreference, reminderEnabled: form.reminderEnabled, status: form.status,
         } : b));
       }
@@ -189,6 +216,9 @@ export default function TableBookingsPage() {
         partySize: parseInt(form.partySize),
         date: form.date,
         time: form.time,
+        zonePreference: form.zonePreference !== 'any' ? form.zonePreference : undefined,
+        reminderEnabled: form.reminderEnabled,
+        ...depositFields,
       };
       try {
         const created = await bookingsApi.create(payload);
@@ -198,8 +228,9 @@ export default function TableBookingsPage() {
       } catch {
         const newBooking: Booking = {
           id: `bk-${Date.now()}`, tableId: form.tableId, guestName: form.guestName,
-          phone: form.phone, notes: form.notes, partySize: parseInt(form.partySize),
+          phone: form.phone, email: form.email, notes: form.notes, partySize: parseInt(form.partySize),
           date: form.date, time: form.time, status: 'upcoming', createdAt: 'Just now',
+          depositAmount, depositMethod: form.depositMethod || null,
         };
         setBookings(prev => [{ ...newBooking, zonePreference: form.zonePreference, reminderEnabled: form.reminderEnabled } as any, ...prev]);
       }
@@ -223,7 +254,7 @@ export default function TableBookingsPage() {
     const booking = bookings.find(b => b.id === id);
     if (!booking) return;
     try {
-      const updated = await bookingsApi.seat(id);
+      const updated = await bookingsApi.seat(id, booking.tableId);
       setBookings(bookings.map(b => b.id === id ? updated : b));
     } catch {
       setBookings(prev => prev.map(b => b.id === id ? { ...b, status: 'seated' } : b));
@@ -242,6 +273,7 @@ export default function TableBookingsPage() {
     });
     if (booking.guestName?.trim()) params.set('guest', booking.guestName.trim());
     if (booking.notes?.trim()) params.set('note', booking.notes.trim());
+    if (Number(booking.depositAmount) > 0) params.set('deposit', String(booking.depositAmount));
     router.push(`/?${params.toString()}`);
   };
 
@@ -276,7 +308,9 @@ export default function TableBookingsPage() {
   const STATUS_STYLES: Record<string, string> = {
     upcoming: 'bg-amber-500/15 text-amber-400 border-amber-500/25',
     seated: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/25',
+    completed: 'bg-sky-500/15 text-sky-400 border-sky-500/25',
     cancelled: 'bg-rose-500/15 text-rose-400 border-rose-500/25',
+    no_show: 'bg-muted text-muted-foreground border-border',
   };
 
   const upcomingCount = datedBookings.filter(b => b.status === 'upcoming').length;
@@ -368,7 +402,9 @@ export default function TableBookingsPage() {
             <option value="all">All statuses</option>
             <option value="upcoming">Upcoming</option>
             <option value="seated">Seated</option>
+            <option value="completed">Completed</option>
             <option value="cancelled">Cancelled</option>
+            <option value="no_show">No-show</option>
           </select>
           <select
             value={filterDate}
@@ -448,6 +484,13 @@ export default function TableBookingsPage() {
                         <span className="flex items-center gap-1"><Phone size={11} />{booking.phone}</span>
                         <span className="flex items-center gap-1"><Users size={11} />{booking.partySize} guests</span>
                         {table && <span className="hidden md:flex items-center gap-1"><MapPin size={11} />Table {table.label}</span>}
+                        {Number(booking.depositAmount) > 0 ? (
+                          <span className="flex items-center gap-1 text-amber-400">
+                            <Banknote size={11} />
+                            Deposit ${Number(booking.depositAmount).toFixed(2)}
+                            {booking.depositMethod ? ` · ${booking.depositMethod}` : ''}
+                          </span>
+                        ) : null}
                       </div>
                       {booking.notes && (
                         <p className="text-xs text-muted-foreground mt-1 flex items-start gap-1">
@@ -611,6 +654,71 @@ export default function TableBookingsPage() {
                 />
               </div>
 
+              <div>
+                <label className="block text-xs font-medium text-muted-foreground mb-1.5 uppercase tracking-wider">Email</label>
+                <input
+                  type="email"
+                  placeholder="optional"
+                  value={form.email}
+                  onChange={e => setForm(p => ({ ...p, email: e.target.value }))}
+                  className="w-full bg-background border border-border rounded-lg px-3 py-2.5 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary/50"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-muted-foreground mb-1.5 uppercase tracking-wider">
+                  <Banknote size={11} className="inline mr-1" />Deposit
+                </label>
+                <div className={parseDepositAmount(form.depositAmount) > 0 ? 'grid grid-cols-2 gap-2' : ''}>
+                  <div className="relative">
+                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground text-sm">$</span>
+                    <input
+                      type="number"
+                      inputMode="decimal"
+                      min="0"
+                      step="0.01"
+                      placeholder="0.00"
+                      value={form.depositAmount}
+                      onChange={e => setForm(p => {
+                        const depositAmount = e.target.value;
+                        return {
+                          ...p,
+                          depositAmount,
+                          depositMethod: parseDepositAmount(depositAmount) > 0 ? p.depositMethod : '',
+                        };
+                      })}
+                      className="w-full bg-background border border-border rounded-lg pl-7 pr-3 py-2.5 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary/50"
+                    />
+                  </div>
+                  {parseDepositAmount(form.depositAmount) > 0 ? (
+                    <div className="grid grid-cols-3 gap-1">
+                      {DEPOSIT_METHODS.map((m) => {
+                        const on = form.depositMethod === m.id;
+                        return (
+                          <button
+                            key={m.id}
+                            type="button"
+                            onClick={() => setForm(p => ({ ...p, depositMethod: on ? '' : m.id }))}
+                            className={`py-2 rounded-lg text-xs font-medium border transition-all ${
+                              on
+                                ? 'bg-amber-500/15 border-amber-500/40 text-amber-400'
+                                : 'bg-muted/20 border-border text-muted-foreground hover:text-foreground'
+                            }`}
+                          >
+                            {m.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : null}
+                </div>
+                <p className="text-[11px] text-muted-foreground mt-1">
+                  {parseDepositAmount(form.depositAmount) > 0
+                    ? 'Cash, Card, or QR is required when a deposit is collected.'
+                    : 'Optional. Leave blank for a booking with no deposit.'}
+                </p>
+              </div>
+
               {/* Date, Time, Party Size */}
               <div className="grid grid-cols-3 gap-3">
                 <div>
@@ -655,7 +763,9 @@ export default function TableBookingsPage() {
                   >
                     <option value="upcoming">Upcoming</option>
                     <option value="seated">Seated</option>
+                    <option value="completed">Completed</option>
                     <option value="cancelled">Cancelled</option>
+                    <option value="no_show">No-show</option>
                   </select>
                 </div>
               )}

@@ -264,6 +264,33 @@ const TableNode = React.memo(function TableNode({
         </div>
       )}
 
+      {!isStool && Number(table.depositAmount) > 0 && (
+        <span
+          style={{
+            fontSize: 8,
+            fontWeight: 700,
+            color: 'var(--tone-amber)',
+            marginTop: 3,
+            textAlign: 'center',
+            lineHeight: 1.2,
+            maxWidth: '100%',
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+            whiteSpace: 'nowrap',
+            padding: '0 2px',
+          }}
+          title={
+            table.guestName
+              ? `${table.guestName} · Deposit $${Number(table.depositAmount).toFixed(2)}`
+              : `Deposit $${Number(table.depositAmount).toFixed(2)}`
+          }
+        >
+          {table.guestName
+            ? `${table.guestName} · Deposit $${Number(table.depositAmount).toFixed(2)}`
+            : `Deposit $${Number(table.depositAmount).toFixed(2)}`}
+        </span>
+      )}
+
       {/* Order total */}
       {!isStool && table.orderTotal > 0 && (
         <span style={{ fontSize: 9, color: 'var(--table-label)', fontWeight: 700, marginTop: 2, display: 'flex', alignItems: 'center', gap: 1 }}>

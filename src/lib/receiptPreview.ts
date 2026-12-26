@@ -8,6 +8,8 @@ export interface ReceiptLineItem {
   unitPrice: number;
   size?: string;
   notes?: string;
+  free?: boolean;
+  discountPercent?: number;
 }
 
 export interface ReceiptPreviewData {
@@ -34,6 +36,11 @@ export interface ReceiptPreviewData {
   discountFoodPercentAmount?: number;
   discountDrinkPercentAmount?: number;
   total: number;
+  deposit?: number;
+  depositMethod?: string | null;
+  amountDue?: number;
+  bookingId?: string;
+  guestName?: string;
   tip?: number;
   method: PaymentMethod;
   entType?: string | null;
@@ -57,6 +64,7 @@ export interface ReceiptTenderPreview {
   cardName?: string | null;
   cardNumber?: string | null;
   roomNumber?: string | null;
+  deposit?: boolean;
 }
 
 export type ReceiptPaperWidth = '58mm' | '80mm';
@@ -76,6 +84,12 @@ function mapItems(raw: unknown): ReceiptLineItem[] {
   if (!Array.isArray(raw)) return [];
   return raw.map((row) => {
     const o = row as Record<string, unknown>;
+    const discountPercent = num(o.discountPercent ?? o.discount_percent);
+    const free = o.free === true
+      || o.complimentary === true
+      || o.isFree === true
+      || o.is_free === true
+      || (discountPercent != null && discountPercent >= 100);
     return {
       name: String(o.name ?? 'Item'),
       khmerName: o.khmerName != null || o.khmer_name != null
@@ -85,6 +99,8 @@ function mapItems(raw: unknown): ReceiptLineItem[] {
       unitPrice: num(o.unitPrice ?? o.unit_price) ?? 0,
       size: o.size != null ? String(o.size) : undefined,
       notes: o.notes != null ? String(o.notes) : undefined,
+      free,
+      discountPercent,
     };
   });
 }
@@ -116,6 +132,17 @@ export function mapReceiptApiToPreview(raw: Record<string, unknown>): ReceiptPre
     discountFoodPercentAmount: num(raw.discountFoodPercentAmount ?? raw.discount_food_percent_amount) ?? 0,
     discountDrinkPercentAmount: num(raw.discountDrinkPercentAmount ?? raw.discount_drink_percent_amount) ?? 0,
     total: num(raw.total) ?? 0,
+    deposit: num(raw.deposit ?? raw.depositAmount ?? raw.deposit_amount),
+    depositMethod: raw.depositMethod != null || raw.deposit_method != null
+      ? String(raw.depositMethod ?? raw.deposit_method)
+      : undefined,
+    amountDue: num(raw.amountDue ?? raw.amount_due),
+    bookingId: raw.bookingId != null || raw.booking_id != null
+      ? String(raw.bookingId ?? raw.booking_id)
+      : undefined,
+    guestName: raw.guestName != null || raw.guest_name != null
+      ? String(raw.guestName ?? raw.guest_name)
+      : undefined,
     tip: num(raw.tip) ?? 0,
     method,
     entType: raw.entType != null || raw.ent_type != null ? String(raw.entType ?? raw.ent_type) : null,
@@ -144,6 +171,7 @@ function mapTenders(raw: unknown): ReceiptTenderPreview[] | undefined {
       cardName: o.cardName != null ? String(o.cardName) : null,
       cardNumber: o.cardNumber != null ? String(o.cardNumber) : null,
       roomNumber: o.roomNumber != null ? String(o.roomNumber) : null,
+      deposit: o.deposit === true || o.deposit === 'true' || o.deposit === 1,
     };
   });
 }
@@ -166,15 +194,21 @@ export function receiptDiscountLines(data: ReceiptPreviewData): ReceiptDiscountL
     if (n > 0) lines.push({ key, label, amount: n });
   };
   push('total', 'បញ្ចុះតម្លៃ / Disc. Total', data.discountTotal);
-  if ((data.discountTotalPercent ?? 0) > 0) {
+  if ((data.discountTotalPercent ?? 0) >= 100) {
+    push('totalPct', 'FREE', data.discountTotalPercentAmount);
+  } else if ((data.discountTotalPercent ?? 0) > 0) {
     push('totalPct', `បញ្ចុះតម្លៃ / Disc. Total ${data.discountTotalPercent}%`, data.discountTotalPercentAmount);
   }
   push('food', 'បញ្ចុះអាហារ / Disc. Food', data.discountFood);
-  if ((data.discountFoodPercent ?? 0) > 0) {
+  if ((data.discountFoodPercent ?? 0) >= 100) {
+    push('foodPct', 'FREE · Food', data.discountFoodPercentAmount);
+  } else if ((data.discountFoodPercent ?? 0) > 0) {
     push('foodPct', `បញ្ចុះអាហារ / Disc. Food ${data.discountFoodPercent}%`, data.discountFoodPercentAmount);
   }
   push('drink', 'បញ្ចុះភេសជ្ជៈ / Disc. Drink', data.discountDrink);
-  if ((data.discountDrinkPercent ?? 0) > 0) {
+  if ((data.discountDrinkPercent ?? 0) >= 100) {
+    push('drinkPct', 'FREE · Drink', data.discountDrinkPercentAmount);
+  } else if ((data.discountDrinkPercent ?? 0) > 0) {
     push('drinkPct', `បញ្ចុះភេសជ្ជៈ / Disc. Drink ${data.discountDrinkPercent}%`, data.discountDrinkPercentAmount);
   }
   push('items', 'បញ្ចុះមុខទំនិញ / Disc. Items', data.discountItems);
@@ -203,6 +237,8 @@ export const SAMPLE_RECEIPT_PREVIEW: ReceiptPreviewData = {
   discountDrinkPercentAmount: 4.4,
   discountItems: 1.8,
   total: 108.27,
+  deposit: 20,
+  amountDue: 88.27,
   method: 'cash',
   cashTendered: 120,
   change: 11.73,

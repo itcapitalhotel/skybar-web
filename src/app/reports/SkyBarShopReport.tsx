@@ -2,11 +2,12 @@
 
 import React, { useEffect, useState } from 'react';
 import { Eye, Printer, RotateCcw } from 'lucide-react';
-import type { AnalyticsTransactionDetail, PaymentBreakdown } from '@/lib/api/types';
+import type { AnalyticsSummary, AnalyticsTransactionDetail, PaymentBreakdown } from '@/lib/api/types';
 import { receiptsApi } from '@/lib/api/client';
 import {
   aggregateFinancials,
   aggregateSalesByCategoryType,
+  aggregateSoldItems,
   buildReportGridRows,
   discountBreakdown,
   chargedTotal,
@@ -18,6 +19,7 @@ import {
   paymentRowsFromApi,
   reportRevenueShare,
   uniqueChecks,
+  applySummaryCategorySales,
   DEFAULT_REPORT_RATES,
   type MenuCategoryLookup,
   type ReportGridRow,
@@ -86,6 +88,8 @@ interface SkyBarShopReportProps {
   loading?: boolean;
   onViewOrder?: (paymentId: string) => void;
   onReopenOrder?: (row: ReportGridRow) => void;
+  /** GET /analytics/summary mix — foodSales / drinkSales / freeQty */
+  summaryMix?: Pick<AnalyticsSummary, 'foodSales' | 'drinkSales' | 'foodQty' | 'drinkQty' | 'freeQty'> | null;
 }
 
 export default function SkyBarShopReport({
@@ -99,10 +103,17 @@ export default function SkyBarShopReport({
   loading,
   onViewOrder,
   onReopenOrder,
+  summaryMix,
 }: SkyBarShopReportProps) {
   const checks = uniqueChecks(orderDetails);
   const financial = aggregateFinancials(checks, rates);
-  const categorySales = aggregateSalesByCategoryType(checks, menuLookup);
+  const categorySales = applySummaryCategorySales(
+    aggregateSalesByCategoryType(checks, menuLookup),
+    summaryMix,
+  );
+  const soldItems = aggregateSoldItems(checks, menuLookup);
+  const soldFood = soldItems.filter((i) => i.category === 'Food');
+  const soldDrink = soldItems.filter((i) => i.category === 'Drink');
   const discountLines = discountBreakdown(checks);
   const paymentRows = paymentBreakdown?.length
     ? paymentRowsFromApi(paymentBreakdown, checks)
@@ -199,13 +210,18 @@ export default function SkyBarShopReport({
                 <tbody>
                   <SummaryMetricRow
                     label="Food"
-                    sublabel="Kitchen categories"
+                    sublabel={`${Math.round(categorySales.foodQty)} sold · kitchen`}
                     value={formatReportMoney(categorySales.food)}
                   />
                   <SummaryMetricRow
                     label="Drink"
-                    sublabel="Bar categories"
+                    sublabel={`${Math.round(categorySales.drinkQty)} sold · bar`}
                     value={formatReportMoney(categorySales.drink)}
+                  />
+                  <SummaryMetricRow
+                    label="Free items"
+                    sublabel="Qty counted, $0 sales"
+                    value={String(Math.round(categorySales.freeQty))}
                   />
                   <SummaryMetricRow
                     label="Category subtotal"
@@ -216,6 +232,49 @@ export default function SkyBarShopReport({
               </table>
             </div>
           </div>
+        </section>
+
+        <section className="xl:col-span-2">
+          <h2 className={sectionTitle}>Items sold (food / drink)</h2>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 print:grid-cols-2 print:gap-3">
+            {([
+              ['Food', soldFood, categorySales.foodQty, categorySales.food],
+              ['Drink', soldDrink, categorySales.drinkQty, categorySales.drink],
+            ] as const).map(([label, rows, qty, sales]) => (
+              <div key={label}>
+                <p className="text-[10px] font-medium uppercase tracking-wide text-gray-400 mb-2">
+                  {label} · {Math.round(qty)} sold · {formatReportMoney(sales)}
+                </p>
+                {rows.length === 0 ? (
+                  <p className="text-[11px] text-gray-500">No {label.toLowerCase()} lines.</p>
+                ) : (
+                  <table className="w-full border-collapse">
+                    <thead>
+                      <tr>
+                        <th className={th}>Item</th>
+                        <th className={`${th} text-right`}>Qty</th>
+                        <th className={`${th} text-right`}>Free</th>
+                        <th className={`${th} text-right`}>Amount</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {rows.map((row) => (
+                        <tr key={`${label}-${row.name}`}>
+                          <td className={td}>{row.name}</td>
+                          <td className={tdNum}>{row.qty}</td>
+                          <td className={tdNum}>{row.freeQty ? row.freeQty : '—'}</td>
+                          <td className={tdNum}>{formatReportMoney(row.revenue)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </div>
+            ))}
+          </div>
+          <p className="text-[10px] text-gray-500 mt-2">
+            Free items {Math.round(categorySales.freeQty)} · $0.00 on complimentary / 100% lines. Qty still counted.
+          </p>
         </section>
 
         <section>
@@ -354,6 +413,8 @@ export default function SkyBarShopReport({
                     'Discount Type',
                     'Discount Amount',
                     'Payment',
+                    'Deposit',
+                    'Due',
                     'Card Name',
                     'Txn',
                     'Status',
@@ -374,13 +435,13 @@ export default function SkyBarShopReport({
               <tbody>
                 {loading ? (
                   <tr>
-                    <td colSpan={onViewOrder ? 26 : 25} className={`${td} text-center py-8 text-gray-500`}>
+                    <td colSpan={onViewOrder ? 28 : 27} className={`${td} text-center py-8 text-gray-500`}>
                       Loading line items…
                     </td>
                   </tr>
                 ) : gridRows.length === 0 ? (
                   <tr>
-                    <td colSpan={onViewOrder ? 26 : 25} className={`${td} text-center py-8 text-gray-500`}>
+                    <td colSpan={onViewOrder ? 28 : 27} className={`${td} text-center py-8 text-gray-500`}>
                       No transactions for the selected range.
                     </td>
                   </tr>
@@ -402,7 +463,7 @@ export default function SkyBarShopReport({
                     <td className={tdNum}>{formatReportMoney(colTotals.tip)}</td>
                     <td className={td} />
                     <td className={tdNum}>{formatReportMoney(colTotals.discount)}</td>
-                    <td className={td} colSpan={onViewOrder ? 9 : 8} />
+                    <td className={td} colSpan={onViewOrder ? 11 : 10} />
                   </tr>
                 ) : null}
               </tbody>
@@ -490,7 +551,13 @@ function ReportGridRowView({
           ))
         ) : (row.payment ? '—' : '')}
       </td>
-      <td className={td}>{row.payment}</td>
+      <td className={`${td} whitespace-nowrap max-w-[7.5rem]`}>
+        {row.payment ? (
+          <span className="block truncate" title={row.payment}>{row.payment}</span>
+        ) : ''}
+      </td>
+      <td className={tdNum}>{row.deposit != null && row.deposit > 0 ? formatReportMoney(row.deposit) : (row.payment ? '—' : '')}</td>
+      <td className={tdNum}>{row.amountDue != null && row.deposit != null && row.deposit > 0 ? formatReportMoney(row.amountDue) : (row.payment ? '—' : '')}</td>
       <td className={`${td} whitespace-nowrap`}>{row.cardName || (row.payment ? '—' : '')}</td>
       <td className={`${td} whitespace-nowrap`}>{row.cardNumber || (row.payment ? '—' : '')}</td>
       <td className={td}>{row.status}</td>

@@ -7,6 +7,7 @@ import SplitBillModal from '@/components/SplitBillModal';
 import MergeTablesModal from '@/components/MergeTablesModal';
 import { tablesApi, ordersApi } from '@/lib/api/client';
 import { venueGrossMultiplier } from '@/lib/venueRates';
+import { billedLineTotal } from '@/lib/orderFree';
 import { displayTableLabel } from '@/lib/tableLabels';
 import type { TableData } from '@/lib/api/types';
 import type { TableData as FloorTableData, OrderItem } from '@/app/components/floorData';
@@ -89,7 +90,7 @@ export default function ShiftCashClient() {
     if (!splitTableId) return 0;
     const fromApi = tableOrderTotals[splitTableId];
     if (fromApi != null && Number.isFinite(fromApi)) return fromApi;
-    return splitItems.reduce((a, i) => a + i.unitPrice * i.qty, 0) * venueGrossMultiplier();
+    return splitItems.reduce((a, i) => a + billedLineTotal(i), 0) * venueGrossMultiplier();
   })();
 
   const TABS: { id: ActiveTab; label: string; icon: React.ReactNode }[] = [
@@ -174,7 +175,7 @@ export default function ShiftCashClient() {
                 <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-2">
                   {occupiedBillTables.map(t => {
                     const items = tableOrders[t.id] || [];
-                    const total = items.reduce((a, i) => i.status !== 'Voided' ? a + i.unitPrice * i.qty : a, 0) * venueGrossMultiplier();
+                    const total = items.reduce((a, i) => a + billedLineTotal(i), 0) * venueGrossMultiplier();
                     return (
                       <button
                         key={t.id}
@@ -227,7 +228,9 @@ export default function ShiftCashClient() {
                             <span className="block text-primary">{item.khmerName}</span>
                           ) : null}
                         </span>
-                        <span className="text-muted-foreground text-tabular">${(item.unitPrice * item.qty).toFixed(2)}</span>
+                        <span className="text-muted-foreground text-tabular">
+                          {item.free || Number(item.discountPercent) >= 100 ? 'FREE' : `$${(item.unitPrice * item.qty).toFixed(2)}`}
+                        </span>
                       </div>
                     ))}
                   </div>
@@ -281,7 +284,7 @@ export default function ShiftCashClient() {
                 <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-2">
                   {occupiedBillTables.map(t => {
                     const items = tableOrders[t.id] || [];
-                    const total = items.reduce((a, i) => i.status !== 'Voided' ? a + i.unitPrice * i.qty : a, 0) * venueGrossMultiplier();
+                    const total = items.reduce((a, i) => a + billedLineTotal(i), 0) * venueGrossMultiplier();
                     return (
                       <div
                         key={t.id}

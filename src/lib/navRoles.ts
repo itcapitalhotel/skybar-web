@@ -7,7 +7,7 @@ export const NAV_TABS = [
   { label: 'Floor Map', href: '/', roles: ['Admin', 'Manager', 'Supervisor', 'Service', 'Bartender', 'Cashier'] as UserRole[] },
   { label: 'Split & Merge Bill', href: '/shift-cash-split-bill', roles: ['Admin', 'Manager', 'Supervisor', 'Service', 'Bartender', 'Cashier'] as UserRole[] },
   { label: 'Reports', href: '/reports', roles: ['Admin', 'Manager', 'Supervisor', 'Finance', 'Bartender', 'Cashier'] as UserRole[] },
-  { label: 'Void report', href: '/void-report', roles: ['Admin', 'Manager', 'Supervisor', 'Finance', 'Service', 'Bartender', 'Cashier'] as UserRole[] },
+  { label: 'Audit', href: '/audit', roles: ['Admin', 'Manager', 'Supervisor', 'Finance'] as UserRole[] },
   { label: 'Table Bookings', href: '/table-bookings', roles: ['Admin', 'Manager', 'Supervisor', 'Service', 'Bartender', 'Cashier'] as UserRole[] },
   { label: 'Post Items', href: '/post-items', roles: ['Admin', 'Manager', 'Supervisor'] as UserRole[] },
   { label: 'Staff', href: '/staff-management', roles: ['Admin'] as UserRole[] },
@@ -25,6 +25,7 @@ ROUTE_ACCESS['/menu-categories'] = ['Admin', 'Manager', 'Supervisor'];
 ROUTE_ACCESS['/manager-dashboard'] = ['Admin', 'Manager', 'Supervisor'];
 ROUTE_ACCESS['/close-shift-report'] = ['Admin', 'Manager', 'Supervisor'];
 ROUTE_ACCESS['/api-spec'] = ['Admin'];
+ROUTE_ACCESS['/void-report'] = ['Admin', 'Manager', 'Supervisor', 'Finance', 'Service', 'Bartender', 'Cashier'];
 
 const ROUTE_KEYS = Object.keys(ROUTE_ACCESS).sort((a, b) => b.length - a.length);
 
@@ -47,6 +48,11 @@ export function isManagerLevel(role: UserRole): boolean {
 
 export function isFinanceLevel(role: UserRole): boolean {
   return isManagerLevel(role) || role === 'Finance';
+}
+
+/** GET /api/audit-logs — waiter/cashier must not see it. */
+export function canViewAudit(role: UserRole): boolean {
+  return role === 'Admin' || role === 'Manager' || role === 'Supervisor' || role === 'Finance';
 }
 
 export function isServiceLevel(role: UserRole): boolean {

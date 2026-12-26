@@ -162,6 +162,7 @@ export interface UpdateZoneRequest extends Partial<CreateZoneRequest> {
 // ── Tables ────────────────────────────────────────────────────────────────────
 export type TableStatus = 'available' | 'occupied' | 'reserved' | 'bill';
 export type TableShape = 'circle' | 'rect' | 'cabana' | 'stool';
+export type DepositMethod = 'cash' | 'card' | 'qr';
 
 export interface TableData {
   id: string;
@@ -187,6 +188,10 @@ export interface TableData {
   parentTableId?: string | null;
   splitIndex?: number | null;
   splitGroupId?: string | null;
+  bookingId?: string;
+  guestName?: string;
+  depositAmount?: number;
+  depositMethod?: DepositMethod | null;
 }
 
 export interface CreateTableRequest {
@@ -258,13 +263,17 @@ export interface SplitTableResponse {
 }
 
 // ── Bookings ──────────────────────────────────────────────────────────────────
-export type BookingStatus = 'upcoming' | 'seated' | 'cancelled';
+export type BookingStatus = 'upcoming' | 'seated' | 'completed' | 'cancelled' | 'no_show';
 
 export interface Booking {
   id: string;
   tableId: string;
+  tableLabel?: string;
+  zoneId?: string;
+  zoneLabel?: string;
   guestName: string;
   phone: string;
+  email?: string;
   notes: string;
   partySize: number;
   date: string;
@@ -272,6 +281,12 @@ export interface Booking {
   status: BookingStatus;
   zonePreference?: string;
   reminderEnabled?: boolean;
+  depositAmount?: number;
+  depositMethod?: DepositMethod | null;
+  depositPaidAt?: string;
+  orderId?: string;
+  seatedAt?: string;
+  completedAt?: string;
   createdAt: string;
 }
 
@@ -279,12 +294,15 @@ export interface CreateBookingRequest {
   tableId: string;
   guestName: string;
   phone: string;
+  email?: string;
   notes?: string;
   partySize: number;
   date: string;
   time: string;
   zonePreference?: string;
   reminderEnabled?: boolean;
+  depositAmount?: number;
+  depositMethod?: DepositMethod;
 }
 
 export interface UpdateBookingRequest extends Partial<CreateBookingRequest> {
@@ -375,6 +393,10 @@ export interface OrderItem {
   menuItemId?: string;
   categoryId?: string;
   categoryType?: MenuCategoryType;
+  discountAmount?: number;
+  discountPercent?: number;
+  /** Complimentary send or 100% discount. Catalog unitPrice stays. */
+  free?: boolean;
   voidedByStaffId?: string;
   voidedByStaffName?: string;
   voidedAt?: string;
@@ -402,6 +424,12 @@ export interface TableOrder {
   serviceCharge: number;
   vat: number;
   total: number;
+  bookingId?: string;
+  guestName?: string;
+  /** Prepaid booking deposit. amountDue is before POS discounts. Omitted when none. */
+  depositAmount?: number;
+  depositMethod?: DepositMethod | null;
+  amountDue?: number;
 }
 
 /** One cancelled line from GET /api/orders/voids (open and paid orders). */
@@ -436,6 +464,8 @@ export interface AddOrderItemsRequest {
     /** Line note. Replaces the order note for this item only. */
     note?: string;
     notes?: string;
+    /** Complimentary kitchen send. Keep catalog unitPrice; do not send 0. */
+    free?: boolean;
   }>;
   /** Staff user id (e.g. u2) — NOT display name */
   staff: string;
@@ -662,6 +692,8 @@ export interface PaymentTender {
   roomNumber?: string | null;
   cardName?: string | null;
   cardNumber?: string | null;
+  /** True on paid-receipt tenders that are the booking prepaid. Do not POST this. */
+  deposit?: boolean;
 }
 
 /** One line for By-item discount on POST /api/payments. */
@@ -681,6 +713,10 @@ export interface ProcessPaymentResponse {
   entType?: EntTypeId;
   methodLabel?: string;
   total: number;
+  deposit?: number;
+  depositMethod?: DepositMethod | string | null;
+  amountDue?: number;
+  bookingId?: string;
   change: number;
   receiptUrl: string;
   /** Server ESC/POS to receipt printer succeeded */
@@ -922,6 +958,7 @@ export interface RecentTransaction {
   staff: string;
   items?: number;
   covers?: number;
+  /** sale | deposit — deposit lines are real tender */
   type?: string;
 }
 
@@ -958,6 +995,7 @@ export interface TopItem {
   category: string;
   qty: number;
   revenue: number;
+  freeQty?: number;
   trend?: 'up' | 'down';
 }
 
@@ -1056,10 +1094,26 @@ export interface AnalyticsHourlyRevenue {
 
 export interface AnalyticsTopItem {
   name: string;
-  menuItemId: string;
+  menuItemId?: string;
+  size?: string | null;
   category: string;
   qty: number;
   revenue: number;
+  /** Complimentary pieces still counted in qty. */
+  freeQty?: number;
+}
+
+export interface AnalyticsSoldItemsResponse {
+  from?: string;
+  to?: string;
+  itemCount?: number;
+  totalQty?: number;
+  foodQty?: number;
+  drinkQty?: number;
+  freeQty?: number;
+  foodSales?: number;
+  drinkSales?: number;
+  items: AnalyticsTopItem[];
 }
 
 export interface AnalyticsTableTurnover {
@@ -1137,6 +1191,9 @@ export interface AnalyticsTransaction {
   roomNumber?: string | null;
   tenderGroupId?: string | null;
   splitGroupId?: string | null;
+  deposit?: number;
+  depositMethod?: string | null;
+  amountDue?: number;
 }
 
 export interface AnalyticsTransactionSplitPart {
@@ -1277,6 +1334,9 @@ export interface AnalyticsTransactionDetail {
   drinkSubtotal?: number;
   payments?: OrderDetailsPayment[];
   receiptUrl?: string;
+  deposit?: number;
+  depositMethod?: string | null;
+  amountDue?: number;
 }
 
 export interface OrderDetailsPayment {
@@ -1317,6 +1377,9 @@ export interface OrderDetailsPayment {
   splitIndex?: number | null;
   splitCount?: number | null;
   splitItemIds?: string[] | null;
+  deposit?: number | null;
+  depositMethod?: string | null;
+  amountDue?: number | null;
 }
 
 export interface OrderDetailsResponse {
@@ -1351,6 +1414,11 @@ export interface OrderDetailsResponse {
   discount?: number;
   items: OrderItem[];
   payments?: OrderDetailsPayment[];
+  deposit?: number;
+  depositMethod?: string | null;
+  amountDue?: number;
+  bookingId?: string;
+  guestName?: string;
   merge?: AnalyticsTransactionMergeInfo | null;
   split?: AnalyticsTransactionSplitPart[] | null;
   hasMerge?: boolean;
@@ -1366,6 +1434,14 @@ export interface AnalyticsSummary {
   totalOrders: number;
   avgOrderValue: number;
   totalCovers: number;
+  /** Money, excludes FREE. Prefer over mixed revenue for food/drink mix. */
+  foodSales?: number;
+  drinkSales?: number;
+  foodQty?: number;
+  drinkQty?: number;
+  freeQty?: number;
+  /** Distinct sold items in range. topItems[] is a preview (default 10). */
+  soldItemCount?: number;
   hourlyRevenue: AnalyticsHourlyRevenue[];
   topItems: AnalyticsTopItem[];
   tableTurnover: AnalyticsTableTurnover[];
@@ -1387,6 +1463,8 @@ export interface AnalyticsQueryParams {
   /** Series bucket size for revenue-series / hourly-revenue */
   granularity?: AnalyticsGranularity;
   limit?: number;
+  /** GET /analytics/top-items — full list. Prefer /analytics/sold-items. */
+  all?: boolean;
   staffId?: string;
 }
 
@@ -1475,11 +1553,15 @@ export interface PrintLongReportResponse {
   message: string;
 }
 
-/** POST /api/analytics/item-summary/print — today only, name and quantity. */
+/** POST /api/analytics/item-summary/print — same from/to/range as the reports page. Never {}. */
 export interface PrintItemSummaryRequest {
   printerName?: string;
-  printerIp: string;
+  printerIp?: string;
   printerPort?: number;
+  range?: 'today' | 'yesterday' | '7d' | '30d' | 'custom';
+  from?: string;
+  to?: string;
+  date?: string;
   timezone?: string;
   zoneId?: string;
 }
@@ -1487,6 +1569,8 @@ export interface PrintItemSummaryRequest {
 export interface PrintItemSummaryLine {
   name: string;
   qty: number;
+  category?: string;
+  freeQty?: number;
 }
 
 export interface PrintItemSummaryResponse {
@@ -1494,8 +1578,14 @@ export interface PrintItemSummaryResponse {
   printerIp?: string;
   printerPort?: number;
   businessDate?: string;
+  from?: string;
+  to?: string;
+  range?: string;
   items?: PrintItemSummaryLine[];
   totalQty?: number;
+  foodQty?: number;
+  drinkQty?: number;
+  freeQty?: number;
   printed: boolean;
   message: string;
 }
@@ -1508,4 +1598,37 @@ export interface PrinterTestResponse {
   printerId?: string;
   /** Round-trip ms when backend measures a real TCP connect */
   latencyMs?: number;
+}
+
+export type AuditAction =
+  | 'ORDER_REOPEN'
+  | 'ORDER_EDIT'
+  | 'ITEM_VOID'
+  | 'ITEM_UPDATE'
+  | 'PAYMENT'
+  | 'PASSWORD_RESET';
+
+export interface AuditLog {
+  id: string;
+  action: AuditAction | string;
+  at: string;
+  staffId?: string | null;
+  staffName?: string | null;
+  staffRole?: string | null;
+  orderId?: string | null;
+  tableId?: string | null;
+  tableLabel?: string | null;
+  summary: string;
+  beforeJson?: string | null;
+  afterJson?: string | null;
+}
+
+export interface AuditLogQuery {
+  range?: 'today' | 'yesterday';
+  from?: string;
+  to?: string;
+  timezone?: string;
+  action?: AuditAction | string;
+  orderId?: string;
+  staffId?: string;
 }

@@ -68,9 +68,7 @@ export function normalizeTransaction(raw: Record<string, unknown>): RecentTransa
   const entType = raw.entType != null || raw.ent_type != null ? String(raw.entType ?? raw.ent_type) : null;
   const method = (isEntMethod(methodRaw) || entType
     ? entDisplayLabel(methodRaw, entType)
-    : ['Cash', 'Card', 'QR', 'Room', 'ENT'].includes(methodRaw)
-      ? methodRaw
-      : methodRaw.charAt(0).toUpperCase() + methodRaw.slice(1).toLowerCase()) as RecentTransaction['method'];
+    : methodRaw) as RecentTransaction['method'];
 
   return {
     id: String(raw.id ?? ''),

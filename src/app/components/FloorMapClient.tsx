@@ -17,7 +17,7 @@ const TransferTableModal = dynamic(() => import('@/components/TransferTableModal
 const NewTableDrawer = dynamic(() => import('./NewTableDrawer'));
 const MenuOverlay = dynamic(() => import('./MenuOverlay'));
 const GuestInfoModal = dynamic(() => import('./GuestInfoModal'));
-import { TableData, OrderItem, TableShape, ZoneLayoutObject, ZoneMeta } from './floorData';
+import { TableData, OrderItem, TableShape, ZoneLayoutObject, ZoneMeta, calcOrderTotal } from './floorData';
 import { tablesApi, ordersApi, zonesApi, bookingsApi, menuApi } from '@/lib/api/client';
 import { applyVenueRates, loadVenueRates, DEFAULT_VENUE_RATES } from '@/lib/venueRates';
 import { clearBillDiscount } from '@/lib/billDiscountDraft';
@@ -77,7 +77,11 @@ function sameTableRecord(a: TableData, b: TableData): boolean {
     && a.y === b.y
     && (a.parentTableId ?? '') === (b.parentTableId ?? '')
     && (a.splitIndex ?? null) === (b.splitIndex ?? null)
-    && (a.splitGroupId ?? '') === (b.splitGroupId ?? '');
+    && (a.splitGroupId ?? '') === (b.splitGroupId ?? '')
+    && (a.bookingId ?? '') === (b.bookingId ?? '')
+    && (a.guestName ?? '') === (b.guestName ?? '')
+    && (a.depositAmount ?? 0) === (b.depositAmount ?? 0)
+    && (a.depositMethod ?? '') === (b.depositMethod ?? '');
 }
 
 /** Keep the previous object when a table did not change, so React can skip that node. */
@@ -126,6 +130,10 @@ function apiTableToLocal(t: ApiTableData, zones: ZoneData[] = []): TableData {
     parentTableId: t.parentTableId,
     splitIndex: t.splitIndex,
     splitGroupId: t.splitGroupId,
+    bookingId: t.bookingId,
+    guestName: t.guestName,
+    depositAmount: Number(t.depositAmount) || 0,
+    depositMethod: t.depositMethod ?? undefined,
   };
 }
 
@@ -187,8 +195,8 @@ export default function FloorMapClient() {
 
   const fetchBookings = useCallback(async () => {
     try {
-      const data = await bookingsApi.list({ date: localDateString(), status: 'upcoming' });
-      const sig = data.map((b) => `${b.id}:${b.status}:${b.tableId}:${b.time}`).join('|');
+      const data = await bookingsApi.list({ date: localDateString() });
+      const sig = data.map((b) => `${b.id}:${b.status}:${b.tableId}:${b.time}:${b.depositAmount ?? 0}:${b.guestName}`).join('|');
       if (sig === bookingsSigRef.current) return;
       bookingsSigRef.current = sig;
       setBookings(data);
@@ -201,6 +209,29 @@ export default function FloorMapClient() {
     () => applyBookingStatus(tables, bookings, localDateString(), reservedViewRef.current),
     [tables, bookings],
   );
+
+  useEffect(() => {
+    setSelectedTable((prev) => {
+      if (!prev) return prev;
+      const fresh = displayTables.find((t) => t.id === prev.id);
+      if (!fresh) return prev;
+      if (
+        (fresh.guestName ?? '') === (prev.guestName ?? '')
+        && (fresh.depositAmount ?? 0) === (prev.depositAmount ?? 0)
+        && (fresh.depositMethod ?? '') === (prev.depositMethod ?? '')
+        && (fresh.bookingId ?? '') === (prev.bookingId ?? '')
+      ) {
+        return prev;
+      }
+      return {
+        ...prev,
+        guestName: fresh.guestName,
+        depositAmount: fresh.depositAmount,
+        depositMethod: fresh.depositMethod,
+        bookingId: fresh.bookingId,
+      };
+    });
+  }, [displayTables]);
 
   const activeZoneMetas = useMemo(
     () => zoneCatalog.filter((z) => z.isActive).map(toZoneMeta),
@@ -258,10 +289,13 @@ export default function FloorMapClient() {
     openedFromBookingRef.current = true;
     const guests = Number(params.get('guests'));
     const note = params.get('note') ?? '';
+    const deposit = Number(params.get('deposit'));
     const seated: TableData = {
       ...table,
       guests: Number.isFinite(guests) && guests > 0 ? guests : table.guests,
       status: 'occupied',
+      guestName: params.get('guest') ?? table.guestName,
+      depositAmount: Number.isFinite(deposit) && deposit > 0 ? deposit : table.depositAmount,
     };
     setZoneFilter(seated.zone || 'all');
     setSelectedTable(seated);
@@ -317,21 +351,24 @@ export default function FloorMapClient() {
       if (guestCount != null && guestCount > 0) {
         syncTableGuestCount(tableId, guestCount);
       }
-      if (order.orderTypeId || order.orderTypeName) {
+      const bookingPatch = {
+        ...(order.orderTypeId || order.orderTypeName
+          ? { orderTypeId: order.orderTypeId, orderTypeName: order.orderTypeName }
+          : {}),
+        ...(order.bookingId ? { bookingId: order.bookingId } : {}),
+        ...(order.guestName ? { guestName: order.guestName } : {}),
+        ...(order.depositAmount != null ? { depositAmount: Number(order.depositAmount) || 0 } : {}),
+        ...(order.depositMethod ? { depositMethod: order.depositMethod } : {}),
+      };
+      if (Object.keys(bookingPatch).length > 0) {
         setTables((prev) => prev.map((t) => (
-          t.id === tableId
-            ? { ...t, orderTypeId: order.orderTypeId, orderTypeName: order.orderTypeName }
-            : t
+          t.id === tableId ? { ...t, ...bookingPatch } : t
         )));
         setSelectedTable((prev) => (
-          prev?.id === tableId
-            ? { ...prev, orderTypeId: order.orderTypeId, orderTypeName: order.orderTypeName }
-            : prev
+          prev?.id === tableId ? { ...prev, ...bookingPatch } : prev
         ));
         setMenuTable((prev) => (
-          prev?.id === tableId
-            ? { ...prev, orderTypeId: order.orderTypeId, orderTypeName: order.orderTypeName }
-            : prev
+          prev?.id === tableId ? { ...prev, ...bookingPatch } : prev
         ));
       }
       setTableOrderNotes(prev => ({ ...prev, [tableId]: order.note?.trim() ?? '' }));
@@ -529,7 +566,7 @@ export default function FloorMapClient() {
 
   const currentItems = selectedTable ? (tableOrders[selectedTable.id] || []) : [];
   const currentBill = applyVenueRates(
-    currentItems.reduce((a, i) => (i.status !== 'Voided' ? a + i.unitPrice * i.qty : a), 0),
+    calcOrderTotal(currentItems),
     venueRates,
   );
   const currentTotal = (() => {
@@ -595,6 +632,7 @@ export default function FloorMapClient() {
         ...(item.categoryId ? { categoryId: item.categoryId } : {}),
         ...(item.size ? { size: item.size } : {}),
         ...(item.notes?.trim() ? { note: item.notes.trim() } : {}),
+        ...(item.free || Number(item.discountPercent) >= 100 ? { free: true } : {}),
       }],
     });
     if (result.orderId) {
@@ -729,6 +767,7 @@ export default function FloorMapClient() {
             categoryId: i.categoryId,
             size: i.size,
             ...(lineNote ? { note: lineNote } : {}),
+            ...(i.free ? { free: true } : {}),
           };
         }),
       });
@@ -1449,15 +1488,19 @@ export default function FloorMapClient() {
             tableId={selectedTable.id}
             tableLabel={selectedTable.label}
             guestCount={Math.max(1, selectedTable.guests ?? 1)}
-            orderLineItems={currentItems
-              .filter((i) => i.status !== 'Voided')
-              .map((i) => ({
+            guestName={selectedTable.guestName}
+            depositAmount={selectedTable.depositAmount ?? 0}
+            depositMethod={selectedTable.depositMethod}
+            orderLineItems={currentItems.filter((i) => i.status !== 'Voided').map((i) => ({
                 id: i.id,
                 menuItemId: i.menuItemId,
                 name: i.name,
                 qty: i.qty,
                 unitPrice: i.unitPrice,
                 status: i.status,
+                categoryType: i.categoryType,
+                free: i.free,
+                discountPercent: i.discountPercent,
               }))}
           />
           )}
@@ -1478,6 +1521,7 @@ export default function FloorMapClient() {
             tableId={selectedTable.id}
             tableLabel={selectedTable.label}
             guestCount={Math.max(1, selectedTable.guests ?? 1)}
+            depositAmount={selectedTable.depositAmount ?? 0}
             tables={tables}
             zones={zoneCatalog}
             onSplitComplete={(created) => void handleSplitComplete(created)}

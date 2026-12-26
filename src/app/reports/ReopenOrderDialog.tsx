@@ -3,7 +3,10 @@
 import React, { useEffect, useState } from 'react';
 import { Loader2, RotateCcw, X } from 'lucide-react';
 import { toast } from 'sonner';
-import { ordersApi, orderTypesApi, paymentsApi } from '@/lib/api/client';
+import { configApi, ordersApi, orderTypesApi, paymentsApi } from '@/lib/api/client';
+import { useAuthRole } from '@/hooks/useAuthUser';
+import { canViewAudit } from '@/lib/navRoles';
+import AuditHistoryPanel from '@/app/audit/AuditHistoryPanel';
 import type { EntType, OrderDetailsPayment, OrderDetailsResponse, OrderType, UpdateClosedOrderRequest } from '@/lib/api/types';
 import EntTypePicker from '@/components/EntTypePicker';
 import { entTypeFromLabel, FALLBACK_ENT_TYPES, isEntMethod, labelForEntType, normalizeEntTypes } from '@/lib/entPayment';
@@ -228,6 +231,21 @@ export default function ReopenOrderDialog({
   const [error, setError] = useState('');
   const [orderTypes, setOrderTypes] = useState<OrderType[]>(FALLBACK_ORDER_TYPES);
   const [entTypes, setEntTypes] = useState<EntType[]>(FALLBACK_ENT_TYPES);
+  const [historyKey, setHistoryKey] = useState(0);
+  const [timezone, setTimezone] = useState('Asia/Phnom_Penh');
+  const role = useAuthRole();
+  const showAudit = canViewAudit(role);
+
+  useEffect(() => {
+    if (!showAudit) return;
+    let cancelled = false;
+    configApi.get()
+      .then((cfg) => {
+        if (!cancelled && cfg?.timezone) setTimezone(String(cfg.timezone));
+      })
+      .catch(() => { /* keep default */ });
+    return () => { cancelled = true; };
+  }, [showAudit]);
 
   useEffect(() => {
     let cancelled = false;
@@ -317,8 +335,8 @@ export default function ReopenOrderDialog({
         return;
       }
       toast.success(`Payment updated on ${tableLabel}. The order stays closed.`);
+      setHistoryKey((n) => n + 1);
       onChanged();
-      onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not update the payment.');
     } finally {
@@ -345,8 +363,8 @@ export default function ReopenOrderDialog({
       }
       await ordersApi.reopen(orderId);
       toast.success(`${tableLabel} is occupied again. Change the items, then pay once.`);
+      setHistoryKey((n) => n + 1);
       onChanged();
-      onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not reopen this order.');
       setConfirmReopen(false);
@@ -568,6 +586,12 @@ export default function ReopenOrderDialog({
                   </button>
                 )}
               </section>
+
+              {showAudit ? (
+                <AuditHistoryPanel orderId={orderId} timezone={timezone} refreshKey={historyKey} />
+              ) : (
+                <p className="text-[11px] text-muted-foreground">Edits and reopens are written to the manager audit log.</p>
+              )}
             </>
           ) : null}
 

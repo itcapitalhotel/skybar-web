@@ -4,8 +4,10 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowLeftRight, Trash2, SplitSquareHorizontal, CreditCard, AlertTriangle, CheckCircle2, Clock, XCircle, Users, FileText, Minus, Plus, X, Printer } from 'lucide-react';
 import { TableData, OrderItem, calcOrderTotal } from './floorData';
+import { billedLineTotal, isFreeLine } from '@/lib/orderFree';
 import type { UserRole } from '@/lib/api/types';
 import { applyVenueRates, loadVenueRates, DEFAULT_VENUE_RATES } from '@/lib/venueRates';
+import { collectAmountDue, depositMethodLabel, formatDepositBadge } from '@/lib/bookingDeposit';
 import { toast } from 'sonner';
 import BilingualItemName from '@/components/BilingualItemName';
 import { lookupStaffName } from '@/lib/staffDisplay';
@@ -119,6 +121,9 @@ export default function OrderPanel({
   const serviceCharge = billed.serviceCharge;
   const vat = billed.vat;
   const total = billed.total;
+  const depositAmount = Number(table.depositAmount) || 0;
+  const amountDue = collectAmountDue(total, depositAmount);
+  const depositBadge = formatDepositBadge(depositAmount, table.guestName);
   const minSpendGap = table.minSpend ? Math.max(0, table.minSpend - subtotal) : 0;
 
   const canSplit = role === 'Admin' || role === 'Manager' || role === 'Supervisor' || role === 'Service' || role === 'Bartender' || role === 'Cashier';
@@ -229,6 +234,11 @@ export default function OrderPanel({
                 </>
               ) : null}
             </div>
+            {depositBadge ? (
+              <p className="mt-1.5 inline-flex max-w-full truncate rounded-md border border-amber-500/30 bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold text-amber-400">
+                {depositBadge}
+              </p>
+            ) : null}
           </div>
           <div className="flex gap-1.5 flex-shrink-0">
             <button
@@ -299,6 +309,11 @@ export default function OrderPanel({
                           {item.size}
                         </span>
                       ) : null}
+                      {isFreeLine(item) ? (
+                        <span className="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-400">
+                          FREE
+                        </span>
+                      ) : null}
                       <span className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px] font-semibold ${statusCfg.color}`}>
                         {statusCfg.icon}
                         {statusCfg.label}
@@ -306,7 +321,7 @@ export default function OrderPanel({
                     </div>
                   </div>
                   <span className="shrink-0 text-sm font-semibold tabular-nums text-foreground">
-                    ${(item.unitPrice * item.qty).toFixed(2)}
+                    ${billedLineTotal(item).toFixed(2)}
                   </span>
                 </div>
                 {item.status !== 'Voided' && onUpdateNote ? (
@@ -406,6 +421,18 @@ export default function OrderPanel({
             <span>Total</span>
             <span className="text-tabular text-primary">${total.toFixed(2)}</span>
           </div>
+          {depositAmount > 0 ? (
+            <>
+              <div className="flex justify-between text-xs text-amber-400">
+                <span>Deposit{depositMethodLabel(table.depositMethod) ? ` ${depositMethodLabel(table.depositMethod)}` : ''}</span>
+                <span className="text-tabular">−${depositAmount.toFixed(2)}</span>
+              </div>
+              <div className="flex justify-between text-sm font-bold text-foreground">
+                <span>Amount due</span>
+                <span className="text-tabular text-primary">${amountDue.toFixed(2)}</span>
+              </div>
+            </>
+          ) : null}
         </div>
 
         <div className="space-y-2 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-1">
@@ -438,7 +465,7 @@ export default function OrderPanel({
               className="btn-primary flex h-12 w-full items-center justify-center gap-2 rounded-xl text-base font-semibold disabled:cursor-not-allowed disabled:opacity-40"
             >
               <CreditCard size={18} />
-              Pay ${total.toFixed(2)}
+              Pay ${amountDue.toFixed(2)}
             </button>
           )}
         </div>

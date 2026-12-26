@@ -8,7 +8,8 @@ import { applyVenueRates, loadVenueRates, venueGrossMultiplier, DEFAULT_VENUE_RA
 import { billDiscountHasValue, clearBillDiscount, readBillDiscount, writeBillDiscount, type BillDiscountDraft } from '@/lib/billDiscountDraft';
 import { getAuthUser } from '@/lib/api/config';
 import type { EntType, PaymentMethod } from '@/lib/api/types';
-import { formatChangeRiel } from '@/lib/receiptMoney';
+import { formatChangeRiel, parseRielInput, rielToUsd, usdToRiel } from '@/lib/receiptMoney';
+import { collectAmountDue, depositMethodLabel } from '@/lib/bookingDeposit';
 import EntTypePicker from '@/components/EntTypePicker';
 import { FALLBACK_ENT_TYPES, labelForEntType, normalizeEntTypes } from '@/lib/entPayment';
 import {
@@ -16,6 +17,7 @@ import {
   buildMenuCategoryLookup,
   type ReportLineItemLike,
 } from '@/app/reports/reportDocumentHelpers';
+import { isFreeLine } from '@/lib/orderFree';
 
 interface PaymentModalProps {
   isOpen: boolean;
@@ -33,6 +35,10 @@ interface PaymentModalProps {
   onPaymentComplete?: () => void;
   /** Bill check prints a temporary slip. Payment method is only for a real payment. */
   purpose?: 'payment' | 'bill-check';
+  guestName?: string;
+  /** Booking prepaid deposit. Subtracted after discount. Tenders must equal amountDue. */
+  depositAmount?: number;
+  depositMethod?: string | null;
 }
 
 type PayMethod = PaymentMethod;
@@ -124,6 +130,7 @@ function priceTableDraft(
   total: number,
   foodBase: number,
   drinkBase: number,
+  depositAmount = 0,
 ) {
   const billOn = draft.kinds.includes('total');
   const foodOn = draft.kinds.includes('food');
@@ -158,7 +165,8 @@ function priceTableDraft(
     + billPercentAmount + foodPercentAmount + drinkPercentAmount
   ) * 100) / 100;
   const tipAmount = Math.max(0, parseFloat(draft.tip || '0') || 0);
-  const amountDue = Math.max(0, Math.round((total - discountSum) * 100) / 100);
+  const totalAfterDiscount = Math.max(0, Math.round((total - discountSum) * 100) / 100);
+  const amountDue = collectAmountDue(totalAfterDiscount, depositAmount);
   return {
     billDiscount,
     foodDiscount,
@@ -203,7 +211,8 @@ function DiscountKindFields({
     <div className="space-y-1.5">
       <div className="flex items-center justify-between">
         <label className="text-xs text-muted-foreground font-medium">{label}</label>
-        {hint ? <span className="text-[10px] text-muted-foreground">{hint}</span> : null}
+          {hint ? <span className="text-[10px] text-muted-foreground">{hint}</span> : null}
+          {pct >= 100 ? <span className="text-[10px] font-semibold text-emerald-400">FREE</span> : null}
       </div>
       <div className="grid grid-cols-2 gap-2">
         <input
@@ -256,6 +265,9 @@ export default function PaymentModal({
   orderLineItems,
   onPaymentComplete,
   purpose = 'payment',
+  guestName,
+  depositAmount = 0,
+  depositMethod,
 }: PaymentModalProps) {
   const billCheck = purpose === 'bill-check';
   const tableName = (() => {
@@ -267,6 +279,7 @@ export default function PaymentModal({
   const [selectedMethods, setSelectedMethods] = useState<PayMethod[]>(['card']);
   const [tenderAmounts, setTenderAmounts] = useState<Partial<Record<PayMethod, string>>>({});
   const [cashReceived, setCashReceived] = useState('');
+  const [cashReceivedRiel, setCashReceivedRiel] = useState('');
   const [cardName, setCardName] = useState<CardBrand>('Visa');
   const [cardNumber, setCardNumber] = useState('');
   const [roomNumber, setRoomNumber] = useState('');
@@ -292,7 +305,7 @@ export default function PaymentModal({
   const draftReadyFor = useRef<string | null>(null);
 
   const discountableItems = (orderLineItems ?? []).filter(
-    (it) => it.id && (it.status == null || it.status !== 'Voided'),
+    (it) => it.id && (it.status == null || it.status !== 'Voided') && !isFreeLine(it),
   );
 
   useEffect(() => {
@@ -306,6 +319,7 @@ export default function PaymentModal({
     setSelectedMethods(['card']);
     setTenderAmounts({});
     setCashReceived('');
+    setCashReceivedRiel('');
     setCardName('Visa');
     setCardNumber('');
     setRoomNumber('');
@@ -436,7 +450,9 @@ export default function PaymentModal({
     billDiscount + foodDiscount + drinkDiscount + itemsDiscountSum
     + billPercentAmount + foodPercentAmount + drinkPercentAmount
   ) * 100) / 100;
-  const amountDue = Math.max(0, Math.round((total - discountSum) * 100) / 100);
+  const totalAfterDiscount = Math.max(0, Math.round((total - discountSum) * 100) / 100);
+  const deposit = Math.max(0, Number(depositAmount) || 0);
+  const amountDue = collectAmountDue(totalAfterDiscount, deposit);
   const method = selectedMethods[0] ?? 'card';
   const mixedTender = selectedMethods.length > 1;
 
@@ -529,6 +545,7 @@ export default function PaymentModal({
       total,
       foodSubtotalCap ?? 0,
       drinkSubtotalCap ?? 0,
+      Math.max(0, Number(depositAmount) || 0),
     );
     const {
       billDiscount,
@@ -548,7 +565,7 @@ export default function PaymentModal({
       amountDue,
     } = posted;
 
-    if (!billCheck) {
+    if (!billCheck && amountDue > 0) {
       if (selectedMethods.includes('card') && !cardNumber.trim()) {
         toast.error('Enter the card transaction number');
         return;
@@ -561,12 +578,12 @@ export default function PaymentModal({
         toast.error('Select an ENT type: owner, hod, sale_marketing, photography, or jack');
         return;
       }
-      if (mixedTender && tenderParts.some((t) => t.amount <= 0)) {
+      if (mixedTender && amountDue > 0 && tenderParts.some((t) => t.amount <= 0)) {
         toast.error('Enter how much each method pays. Leave one blank to use the rest.');
         return;
       }
       const tenderSum = Math.round(tenderParts.reduce((s, t) => s + t.amount, 0) * 100) / 100;
-      if (mixedTender && Math.abs(tenderSum - amountDue) > 0.02) {
+      if (mixedTender && amountDue > 0 && Math.abs(tenderSum - amountDue) > 0.02) {
         toast.error(`Tender amounts must equal $${amountDue.toFixed(2)}`);
         return;
       }
@@ -772,7 +789,8 @@ export default function PaymentModal({
               <div>
                 <h3 className="text-base font-semibold text-foreground">{billCheck ? 'Bill Check' : 'Process Payment'}</h3>
                 <p className="text-xs text-muted-foreground">
-                  {billCheck ? `${tableName} · temporary slip, not a payment` : `${tableName} · Total Due`}
+                  {billCheck ? `${tableName} · temporary slip, not a payment` : `${tableName} · Amount due`}
+                  {guestName ? ` · ${guestName}` : ''}
                 </p>
               </div>
               <button onClick={onClose} className="p-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-all">
@@ -782,10 +800,12 @@ export default function PaymentModal({
 
             <div className="text-center py-3 md:py-4 mb-4 md:mb-5 rounded-xl bg-primary/10 border border-primary/20">
               <p className="text-3xl md:text-4xl font-bold text-primary text-tabular">${amountDue.toFixed(2)}</p>
-              <p className="text-xs text-muted-foreground mt-1">Amount Due</p>
-              {discountSum > 0 ? (
+              <p className="text-xs text-muted-foreground mt-1">{deposit > 0 ? 'Amount Due' : 'Total'}</p>
+              {discountSum > 0 || deposit > 0 ? (
                 <p className="text-[11px] text-emerald-400 mt-1.5">
-                  Bill ${total.toFixed(2)} − discount ${discountSum.toFixed(2)}
+                  Total ${totalAfterDiscount.toFixed(2)}
+                  {discountSum > 0 ? ` (bill $${total.toFixed(2)} − discount $${discountSum.toFixed(2)})` : ''}
+                  {deposit > 0 ? ` − deposit${depositMethodLabel(depositMethod) ? ` ${depositMethodLabel(depositMethod)}` : ''} $${deposit.toFixed(2)}` : ''}
                 </p>
               ) : null}
               {tipAmount > 0 ? (
@@ -878,6 +898,7 @@ export default function PaymentModal({
                           <div className="flex items-start justify-between gap-2">
                             <p className="text-xs text-foreground font-medium truncate">
                               {row.qty}× {row.name}
+                              {row.pct >= 100 ? <span className="ml-1 text-emerald-400">FREE</span> : null}
                             </p>
                             <span className="text-[10px] text-muted-foreground text-tabular shrink-0">
                               ${row.lineTotal.toFixed(2)}
@@ -1001,21 +1022,49 @@ export default function PaymentModal({
                   </div>
                 )}
                 <label className="text-xs text-muted-foreground block font-medium">
-                  Guest handed you{cashPortion > 0 ? ` (cash on bill $${cashPortion.toFixed(2)})` : ''}
+                  Guest handed you{cashPortion > 0 ? ` · due $${cashPortion.toFixed(2)} / ${formatChangeRiel(cashPortion)}` : ''}
                 </label>
-                <div className="relative">
-                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground text-sm">$</span>
-                  <input
-                    type="number"
-                    inputMode="decimal"
-                    min={0}
-                    step="0.01"
-                    value={cashReceived}
-                    onChange={(e) => setCashReceived(e.target.value)}
-                    placeholder={cashPortion > 0 ? cashPortion.toFixed(2) : '0.00'}
-                    className="w-full bg-input border border-border rounded-lg pl-7 pr-3 py-2.5 text-foreground text-sm font-semibold text-tabular focus:outline-none focus:border-primary transition-colors"
-                  />
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="relative">
+                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground text-sm">$</span>
+                    <input
+                      type="number"
+                      inputMode="decimal"
+                      min={0}
+                      step="0.01"
+                      value={cashReceived}
+                      onChange={(e) => {
+                        const value = e.target.value;
+                        setCashReceived(value);
+                        if (value.trim() === '') setCashReceivedRiel('');
+                        else setCashReceivedRiel(String(usdToRiel(moneyInput(value))));
+                      }}
+                      placeholder={cashPortion > 0 ? cashPortion.toFixed(2) : '0.00'}
+                      aria-label="Cash received in US dollars"
+                      className="w-full bg-input border border-border rounded-lg pl-7 pr-3 py-2.5 text-foreground text-sm font-semibold text-tabular focus:outline-none focus:border-primary transition-colors"
+                    />
+                  </div>
+                  <div className="relative">
+                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground text-sm">៛</span>
+                    <input
+                      type="number"
+                      inputMode="numeric"
+                      min={0}
+                      step="100"
+                      value={cashReceivedRiel}
+                      onChange={(e) => {
+                        const value = e.target.value;
+                        setCashReceivedRiel(value);
+                        if (value.trim() === '') setCashReceived('');
+                        else setCashReceived(rielToUsd(parseRielInput(value)).toFixed(2));
+                      }}
+                      placeholder={cashPortion > 0 ? String(usdToRiel(cashPortion)) : '0'}
+                      aria-label="Cash received in riel"
+                      className="w-full bg-input border border-border rounded-lg pl-7 pr-3 py-2.5 text-foreground text-sm font-semibold text-tabular focus:outline-none focus:border-primary transition-colors"
+                    />
+                  </div>
                 </div>
+                <p className="text-[10px] text-muted-foreground">$1 = 4,000៛ · type dollars or riel</p>
                 {cashChange > 0 ? (
                   <p className="text-sm font-semibold text-amber-400 text-tabular">
                     Give the guest ${cashChange.toFixed(2)}
@@ -1028,7 +1077,7 @@ export default function PaymentModal({
                       : 'That does not cover the bill. Tap Card and enter the rest.'}
                   </p>
                 ) : (
-                  <p className="text-[10px] text-muted-foreground">Enter what the guest handed over (e.g. 200.00)</p>
+                  <p className="text-[10px] text-muted-foreground">Enter what the guest handed over</p>
                 )}
               </div>
             )}
@@ -1190,10 +1239,10 @@ export default function PaymentModal({
               onClick={handleProcess}
               disabled={
                 processing
-                || (!billCheck && !cardReady)
-                || (!billCheck && selectedMethods.includes('room') && !roomNumber.trim())
-                || (!billCheck && selectedMethods.includes('ent') && !entType)
-                || (!billCheck && selectedMethods.includes('cash') && cashChange < -0.009)
+                || (!billCheck && amountDue > 0 && !cardReady)
+                || (!billCheck && amountDue > 0 && selectedMethods.includes('room') && !roomNumber.trim())
+                || (!billCheck && amountDue > 0 && selectedMethods.includes('ent') && !entType)
+                || (!billCheck && amountDue > 0 && selectedMethods.includes('cash') && cashChange < -0.009)
               }
               className="w-full btn-primary rounded-xl py-3 md:py-3.5 font-semibold text-sm flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
             >
@@ -1204,6 +1253,8 @@ export default function PaymentModal({
                 </span>
               ) : billCheck ? (
                 <>Print bill check <Printer size={16} /></>
+              ) : amountDue <= 0 ? (
+                <>Close check · FREE <ChevronRight size={16} /></>
               ) : (
                 <>Confirm Payment <ChevronRight size={16} /></>
               )}

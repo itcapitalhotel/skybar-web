@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 import { canAccessRoute, isUserRole } from '@/lib/navRoles';
-import { SESSION_COOKIE, readJwtExp, safeInternalPath } from '@/lib/sessionCookie';
+import { SESSION_COOKIE, readJwtExp, readJwtPayload, safeInternalPath } from '@/lib/sessionCookie';
 
 /**
  * Server gate for pages and the API proxy.
@@ -119,7 +119,11 @@ export async function middleware(request: NextRequest) {
   const exp = readJwtExp(token);
   if (exp != null && exp * 1000 <= Date.now()) return loginRedirect(request);
 
-  const role = await roleFromApi(token);
+  let role = await roleFromApi(token);
+  if (role === null) {
+    const fromJwt = readJwtPayload(token)?.role;
+    role = typeof fromJwt === 'string' ? fromJwt : null;
+  }
   if (role === null) return loginRedirect(request);
   if (role !== 'down' && isUserRole(role) && !canAccessRoute(pathname, role)) {
     const url = request.nextUrl.clone();

@@ -2,7 +2,7 @@
 
 import React, { useMemo, useState, useEffect, useRef } from 'react';
 import {
-  X, Plus, Minus, ShoppingCart, Star, Search, Trash2, ChevronRight,
+  X, Plus, Minus, ShoppingCart, Star, Search, Trash2, ChevronRight, Gift,
 } from 'lucide-react';
 import { TableData, OrderItem } from './floorData';
 import { menuApi } from '@/lib/api/client';
@@ -10,6 +10,8 @@ import { compareMenuItemId } from '@/lib/api/mappers';
 import type { MenuItem, MenuCategory } from '@/lib/api/types';
 import { toast } from 'sonner';
 import BilingualItemName from '@/components/BilingualItemName';
+import { useAuthRole } from '@/hooks/useAuthUser';
+import { isManagerLevel } from '@/lib/navRoles';
 
 interface MenuOverlayProps {
   table: TableData;
@@ -24,10 +26,11 @@ interface CartEntry {
   sizeIndex: number;
   qty: number;
   note: string;
+  free: boolean;
 }
 
-function cartLineKey(menuItemId: string, sizeIndex: number): string {
-  return `${menuItemId}:${sizeIndex}`;
+function cartLineKey(menuItemId: string, sizeIndex: number, free: boolean): string {
+  return `${menuItemId}:${sizeIndex}:${free ? 'free' : 'paid'}`;
 }
 
 function linePrice(item: MenuItem, sizeIndex: number): number {
@@ -85,6 +88,9 @@ export default function MenuOverlay({
   const [submitting, setSubmitting] = useState(false);
   const [sendNote, setSendNote] = useState(tableNote);
   const [sizePickerItem, setSizePickerItem] = useState<MenuItem | null>(null);
+  const [sendAsFree, setSendAsFree] = useState(false);
+  const role = useAuthRole();
+  const canComp = isManagerLevel(role);
   const menuScrollRef = useRef<HTMLDivElement>(null);
   const chipBarRef = useRef<HTMLDivElement>(null);
   const sectionRefs = useRef(new Map<string, HTMLElement>());
@@ -219,48 +225,71 @@ export default function MenuOverlay({
   const cartSummary = useMemo(() => {
     const lines = cart.length;
     const pieces = cart.reduce((n, c) => n + c.qty, 0);
-    const total = cart.reduce((acc, c) => acc + linePrice(c.menuItem, c.sizeIndex) * c.qty, 0);
-    return { lines, pieces, total };
+    const total = cart.reduce((acc, c) => (
+      c.free ? acc : acc + linePrice(c.menuItem, c.sizeIndex) * c.qty
+    ), 0);
+    const freePieces = cart.reduce((n, c) => n + (c.free ? c.qty : 0), 0);
+    return { lines, pieces, total, freePieces };
   }, [cart]);
 
   const addToCart = (item: MenuItem, sizeIndex: number) => {
+    const free = canComp && sendAsFree;
     setCart((prev) => {
       const existing = prev.find(
-        (c) => c.menuItem.id === item.id && c.sizeIndex === sizeIndex,
+        (c) => c.menuItem.id === item.id && c.sizeIndex === sizeIndex && c.free === free,
       );
       if (existing) {
         return prev.map((c) =>
-          c.menuItem.id === item.id && c.sizeIndex === sizeIndex
+          c.menuItem.id === item.id && c.sizeIndex === sizeIndex && c.free === free
             ? { ...c, qty: c.qty + 1 }
             : c,
         );
       }
-      return [...prev, { menuItem: item, sizeIndex, qty: 1, note: '' }];
+      return [...prev, { menuItem: item, sizeIndex, qty: 1, note: '', free }];
     });
   };
 
-  const updateCartNote = (menuItemId: string, sizeIndex: number, note: string) => {
+  const updateCartNote = (menuItemId: string, sizeIndex: number, free: boolean, note: string) => {
     setCart((prev) =>
       prev.map((c) =>
-        c.menuItem.id === menuItemId && c.sizeIndex === sizeIndex ? { ...c, note } : c,
+        c.menuItem.id === menuItemId && c.sizeIndex === sizeIndex && c.free === free ? { ...c, note } : c,
       ),
     );
   };
 
-  const updateCartQty = (menuItemId: string, sizeIndex: number, delta: number) => {
+  const updateCartQty = (menuItemId: string, sizeIndex: number, free: boolean, delta: number) => {
     setCart((prev) =>
       prev
         .map((c) => {
-          if (c.menuItem.id !== menuItemId || c.sizeIndex !== sizeIndex) return c;
+          if (c.menuItem.id !== menuItemId || c.sizeIndex !== sizeIndex || c.free !== free) return c;
           return { ...c, qty: c.qty + delta };
         })
         .filter((c) => c.qty > 0),
     );
   };
 
-  const removeFromCart = (menuItemId: string, sizeIndex: number) => {
+  const toggleCartFree = (menuItemId: string, sizeIndex: number, free: boolean) => {
+    if (!canComp) return;
+    setCart((prev) => {
+      const line = prev.find((c) => c.menuItem.id === menuItemId && c.sizeIndex === sizeIndex && c.free === free);
+      if (!line) return prev;
+      const nextFree = !free;
+      const rest = prev.filter((c) => !(c.menuItem.id === menuItemId && c.sizeIndex === sizeIndex && c.free === free));
+      const merge = rest.find((c) => c.menuItem.id === menuItemId && c.sizeIndex === sizeIndex && c.free === nextFree);
+      if (merge) {
+        return rest.map((c) =>
+          c.menuItem.id === menuItemId && c.sizeIndex === sizeIndex && c.free === nextFree
+            ? { ...c, qty: c.qty + line.qty }
+            : c,
+        );
+      }
+      return [...rest, { ...line, free: nextFree }];
+    });
+  };
+
+  const removeFromCart = (menuItemId: string, sizeIndex: number, free: boolean) => {
     setCart((prev) =>
-      prev.filter((c) => !(c.menuItem.id === menuItemId && c.sizeIndex === sizeIndex)),
+      prev.filter((c) => !(c.menuItem.id === menuItemId && c.sizeIndex === sizeIndex && c.free === free)),
     );
   };
 
@@ -296,6 +325,7 @@ export default function MenuOverlay({
         status: 'Queued' as const,
         size: sizeLabel,
         notes: c.note.trim() || undefined,
+        free: c.free || undefined,
       };
     });
     try {
@@ -482,21 +512,38 @@ export default function MenuOverlay({
 
             {/* Cart */}
             <div className="w-full sm:w-[min(100%,22rem)] flex flex-col flex-shrink-0 border-t sm:border-t-0 sm:border-l border-border bg-muted/10">
-              <div className="shrink-0 flex items-center justify-between px-4 py-3 border-b border-border/80">
-                <div className="flex items-center gap-2">
+              <div className="shrink-0 flex items-center justify-between gap-2 px-4 py-3 border-b border-border/80">
+                <div className="flex items-center gap-2 min-w-0">
                   <ShoppingCart size={16} className="text-primary" />
                   <span className="text-sm font-semibold text-foreground">Your selection</span>
                 </div>
-                {cart.length > 0 ? (
-                  <button
-                    type="button"
-                    onClick={clearCart}
-                    className="text-[11px] font-medium text-rose-400 hover:text-rose-300 flex items-center gap-1"
-                  >
-                    <Trash2 size={12} />
-                    Clear all
-                  </button>
-                ) : null}
+                <div className="flex items-center gap-2 shrink-0">
+                  {canComp ? (
+                    <button
+                      type="button"
+                      onClick={() => setSendAsFree((v) => !v)}
+                      className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[10px] font-semibold border ${
+                        sendAsFree
+                          ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-400'
+                          : 'border-border text-muted-foreground hover:text-foreground'
+                      }`}
+                      title="New taps add FREE complimentary lines. Catalog price is still sent."
+                    >
+                      <Gift size={12} />
+                      FREE
+                    </button>
+                  ) : null}
+                  {cart.length > 0 ? (
+                    <button
+                      type="button"
+                      onClick={clearCart}
+                      className="text-[11px] font-medium text-rose-400 hover:text-rose-300 flex items-center gap-1"
+                    >
+                      <Trash2 size={12} />
+                      Clear
+                    </button>
+                  ) : null}
+                </div>
               </div>
 
               <div className="h-[min(38rem,64vh)] overflow-y-auto scrollbar-thin px-3 py-2 overscroll-contain">
@@ -513,7 +560,7 @@ export default function MenuOverlay({
                 ) : (
                   <div className="space-y-2">
                   {cart.map((entry) => {
-                    const key = cartLineKey(entry.menuItem.id, entry.sizeIndex);
+                    const key = cartLineKey(entry.menuItem.id, entry.sizeIndex, entry.free);
                     const unit = linePrice(entry.menuItem, entry.sizeIndex);
                     const sizeLabel = lineSizeLabel(entry.menuItem, entry.sizeIndex);
                     return (
@@ -535,25 +582,25 @@ export default function MenuOverlay({
                             <input
                               type="text"
                               value={entry.note}
-                              onChange={(e) => updateCartNote(entry.menuItem.id, entry.sizeIndex, e.target.value)}
+                              onChange={(e) => updateCartNote(entry.menuItem.id, entry.sizeIndex, entry.free, e.target.value)}
                               placeholder="Note for this item only"
                               className="mt-1.5 w-full rounded-lg border border-border bg-muted/30 px-2 py-1 text-[11px] text-foreground placeholder:text-muted-foreground/70 focus:outline-none focus:border-primary/40"
                             />
                           </div>
                           <button
                             type="button"
-                            onClick={() => removeFromCart(entry.menuItem.id, entry.sizeIndex)}
+                            onClick={() => removeFromCart(entry.menuItem.id, entry.sizeIndex, entry.free)}
                             className="p-1.5 rounded-lg text-muted-foreground hover:text-rose-400 hover:bg-rose-500/10"
                             title="Remove from selection"
                           >
                             <X size={14} />
                           </button>
                         </div>
-                        <div className="flex items-center justify-between">
+                        <div className="flex items-center justify-between gap-2">
                           <div className="flex items-center gap-1 rounded-lg border border-border bg-muted/30 p-0.5">
                             <button
                               type="button"
-                              onClick={() => updateCartQty(entry.menuItem.id, entry.sizeIndex, -1)}
+                              onClick={() => updateCartQty(entry.menuItem.id, entry.sizeIndex, entry.free, -1)}
                               className="w-7 h-7 flex items-center justify-center rounded-md hover:bg-muted/60 text-foreground"
                               aria-label="Decrease quantity"
                             >
@@ -562,15 +609,28 @@ export default function MenuOverlay({
                             <span className="w-8 text-center text-sm font-semibold tabular-nums">{entry.qty}</span>
                             <button
                               type="button"
-                              onClick={() => updateCartQty(entry.menuItem.id, entry.sizeIndex, 1)}
+                              onClick={() => updateCartQty(entry.menuItem.id, entry.sizeIndex, entry.free, 1)}
                               className="w-7 h-7 flex items-center justify-center rounded-md hover:bg-muted/60 text-foreground"
                               aria-label="Increase quantity"
                             >
                               <Plus size={14} />
                             </button>
                           </div>
+                          {canComp ? (
+                            <button
+                              type="button"
+                              onClick={() => toggleCartFree(entry.menuItem.id, entry.sizeIndex, entry.free)}
+                              className={`rounded-lg px-2 py-1 text-[10px] font-semibold border ${
+                                entry.free
+                                  ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-400'
+                                  : 'border-border text-muted-foreground hover:text-foreground'
+                              }`}
+                            >
+                              FREE
+                            </button>
+                          ) : null}
                           <span className="text-sm font-semibold tabular-nums text-foreground">
-                            ${(unit * entry.qty).toFixed(2)}
+                            {entry.free ? 'FREE' : `$${(unit * entry.qty).toFixed(2)}`}
                           </span>
                         </div>
                       </div>
@@ -592,7 +652,10 @@ export default function MenuOverlay({
                   />
                 </label>
                 <div className="flex justify-between text-xs text-muted-foreground">
-                  <span>{cartSummary.pieces} item{cartSummary.pieces !== 1 ? 's' : ''}</span>
+                  <span>
+                    {cartSummary.pieces} item{cartSummary.pieces !== 1 ? 's' : ''}
+                    {cartSummary.freePieces > 0 ? ` · ${cartSummary.freePieces} FREE` : ''}
+                  </span>
                   <span className="font-semibold text-foreground text-sm tabular-nums">
                     ${cartSummary.total.toFixed(2)}
                   </span>
@@ -603,11 +666,11 @@ export default function MenuOverlay({
                   disabled={submitting || cart.length === 0}
                   className="w-full btn-primary rounded-xl py-3 font-semibold text-sm disabled:opacity-50 flex items-center justify-center gap-2"
                 >
-                  {submitting ? 'Sending to kitchen…' : 'Send to kitchen'}
+                  {submitting ? 'Sending to kitchen…' : cartSummary.freePieces === cartSummary.pieces && cartSummary.pieces > 0 ? 'Send FREE to kitchen' : 'Send to kitchen'}
                   {!submitting && cart.length > 0 ? <ChevronRight size={16} /> : null}
                 </button>
                 <p className="text-[10px] text-center text-muted-foreground">
-                  Review size and quantity before sending. Use ✕ to remove a line.
+                  FREE keeps the catalog price. Kitchen prints FREE. Guest check is $0 for those lines.
                 </p>
               </div>
             </div>

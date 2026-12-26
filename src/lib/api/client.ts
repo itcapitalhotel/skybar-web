@@ -2,6 +2,7 @@ import { clearAuthToken, getApiBaseUrl } from './config';
 import { compareMenuItemId, khmerNameOf, mapMenuItems, normalizeZone, normalizeZoneList } from './mappers';
 import { normalizeCategoryType } from '@/lib/menuCategory';
 import { normalizeOrderDetailResponse } from './paymentDetailMapper';
+import { parseFreeFields } from '@/lib/orderFree';
 import type {
   LoginRequest, LoginResponse, ManagerPinVerifyRequest, ManagerPinVerifyResponse,
   StaffUser, CreateUserRequest, UpdateUserRequest,
@@ -29,8 +30,9 @@ import type {
   AppNotification, UnreadCountResponse,
   VenueConfig, PrinterTestResponse, PrintLongReportRequest, PrintLongReportResponse,
   PrintItemSummaryRequest, PrintItemSummaryResponse,
-  AnalyticsSummary, AnalyticsQueryParams, AnalyticsTransaction, AnalyticsTransactionDetail,
+  AnalyticsSummary, AnalyticsQueryParams, AnalyticsSoldItemsResponse, AnalyticsTransaction, AnalyticsTransactionDetail,
   AnalyticsRevenueSeriesPoint, AnalyticsZoneRevenue,
+  AuditLog, AuditLogQuery,
   OrderDetailsResponse,
   SetPinRequest, PinVerifyResponse,
   StaffShift, CreateShiftRequest, StaffAvailability, KdsAssignment,
@@ -370,10 +372,15 @@ export const tablesApi = {
 function mapOrderLine(row: unknown): OrderItem {
   const raw = (row ?? {}) as Record<string, unknown>;
   const status = String(raw.status ?? 'Queued');
+  const freeFields = parseFreeFields(raw);
+  const categoryTypeRaw = String(raw.categoryType ?? raw.category_type ?? '').trim().toLowerCase();
   return {
     id: String(raw.id ?? raw.itemId ?? raw.item_id ?? ''),
     menuItemId: raw.menuItemId != null ? String(raw.menuItemId) : raw.menu_item_id != null ? String(raw.menu_item_id) : undefined,
     categoryId: raw.categoryId != null ? String(raw.categoryId) : undefined,
+    categoryType: categoryTypeRaw === 'food' || categoryTypeRaw === 'drink'
+      ? categoryTypeRaw
+      : undefined,
     name: String(raw.name ?? ''),
     khmerName: raw.khmerName != null && String(raw.khmerName).trim()
       ? String(raw.khmerName).trim()
@@ -390,6 +397,9 @@ function mapOrderLine(row: unknown): OrderItem {
       return trimmed || undefined;
     })(),
     size: raw.size != null ? String(raw.size) : undefined,
+    discountAmount: freeFields.discountAmount,
+    discountPercent: freeFields.discountPercent,
+    free: freeFields.free,
   };
 }
 
@@ -421,6 +431,15 @@ export const ordersApi = {
       serviceCharge: Number(raw.serviceCharge ?? raw.service_charge ?? 0),
       vat: Number(raw.vat ?? 0),
       total: Number(raw.total ?? 0),
+      bookingId: raw.bookingId != null ? String(raw.bookingId) : raw.booking_id != null ? String(raw.booking_id) : undefined,
+      guestName: raw.guestName != null ? String(raw.guestName) : raw.guest_name != null ? String(raw.guest_name) : undefined,
+      depositAmount: Number(raw.depositAmount ?? raw.deposit_amount ?? 0) || undefined,
+      depositMethod: raw.depositMethod != null || raw.deposit_method != null
+        ? String(raw.depositMethod ?? raw.deposit_method) as TableOrder['depositMethod']
+        : undefined,
+      amountDue: raw.amountDue != null || raw.amount_due != null
+        ? Number(raw.amountDue ?? raw.amount_due)
+        : undefined,
     };
   },
   addItems: async (tableId: string, data: AddOrderItemsRequest): Promise<AddOrderItemsResponse> => {
@@ -497,8 +516,12 @@ export const bookingsApi = {
   create: (data: CreateBookingRequest) => post<Booking>('/bookings', data),
   update: (id: string, data: UpdateBookingRequest) => put<Booking>(`/bookings/${id}`, data),
   delete: (id: string) => del<{ message: string }>(`/bookings/${id}`),
-  seat: (id: string) => patch<Booking>(`/bookings/${id}/seat`),
+  seat: (id: string, tableId?: string) => {
+    const q = tableId ? `?tableId=${encodeURIComponent(tableId)}` : '';
+    return patch<Booking>(`/bookings/${id}/seat${q}`, tableId ? { tableId } : undefined);
+  },
   cancel: (id: string) => patch<Booking>(`/bookings/${id}/cancel`),
+  noShow: (id: string) => patch<Booking>(`/bookings/${id}/no-show`),
   upcomingReminders: () => get<Booking[]>('/bookings/reminders/upcoming'),
   testReminder: (id: string) => post<{ message: string; bookingId: string }>(`/bookings/${id}/reminder/test`),
 };
@@ -729,6 +752,9 @@ export const analyticsApi = {
     get<PaymentBreakdown[]>('/analytics/payment-breakdown', analyticsParams(params)),
   topItems: (params?: AnalyticsQueryParams) =>
     get<AnalyticsSummary['topItems']>('/analytics/top-items', analyticsParams(params)),
+  /** Full sold-item list for the selected from/to/range. Do not send {}. */
+  soldItems: (params?: AnalyticsQueryParams) =>
+    get<AnalyticsSoldItemsResponse>('/analytics/sold-items', analyticsParams(params)),
   tableTurnover: (params?: AnalyticsQueryParams) =>
     get<AnalyticsSummary['tableTurnover']>('/analytics/table-turnover', analyticsParams(params)),
   staffPerformance: (params?: AnalyticsQueryParams) =>
@@ -750,6 +776,13 @@ export const analyticsApi = {
     );
     return normalizeOrderDetailResponse({ ...raw, paymentId: raw.paymentId ?? paymentId });
   },
+};
+
+export const auditApi = {
+  list: (params?: AuditLogQuery) =>
+    get<AuditLog[]>('/audit-logs', params as Record<string, string | number | boolean | undefined>),
+  forOrder: (orderId: string) =>
+    get<AuditLog[]>(`/audit-logs/order/${encodeURIComponent(orderId)}`),
 };
 
 // ─── Roster ───────────────────────────────────────────────────────────────────

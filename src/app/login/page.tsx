@@ -50,8 +50,10 @@ export default function LoginPage() {
       staffApi.list()
         .then((list) => {
           if (cancelled) return;
-          setStaffList(Array.isArray(list) ? list : []);
-          registerStaffNames(Object.fromEntries((list ?? []).map((s) => [s.id, s.name])));
+          const rows = Array.isArray(list) ? list : [];
+          const visible = rows.filter((s) => s && s.id && s.status !== 'inactive');
+          setStaffList(visible);
+          registerStaffNames(Object.fromEntries(visible.map((s) => [s.id, s.name])));
         })
         .catch(() => {
           if (!cancelled) setStaffList((current) => current);
@@ -61,13 +63,8 @@ export default function LoginPage() {
         });
     };
     load();
-    const onFocus = () => load();
-    window.addEventListener('focus', onFocus);
-    const timer = window.setInterval(load, 15000);
     return () => {
       cancelled = true;
-      window.removeEventListener('focus', onFocus);
-      window.clearInterval(timer);
     };
   }, []);
 
@@ -95,19 +92,13 @@ export default function LoginPage() {
     }
     submittingRef.current = true;
     try {
-      const pinResult = await staffApi.verifyPin(staff.id, { pin: enteredPin });
-      if (!(pinResult.success || pinResult.valid)) {
-        failPin(pinResult.message || 'Incorrect PIN. Ask a manager to reset it.');
-        return;
-      }
       const sessionRes = await fetch('/api/session', {
         method: 'POST',
         credentials: 'include',
         headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
         body: JSON.stringify({
           staffId: staff.id,
-          email: staff.email,
-          password: enteredPin,
+          password: enteredPin.trim(),
         }),
       });
       const sessionBody = await sessionRes.json().catch(() => ({} as { message?: string; user?: StaffUser }));
@@ -195,7 +186,7 @@ export default function LoginPage() {
             ) : (
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                 {staffList.map(staff => {
-                  const roleConf = ROLE_CONFIG[staff.role];
+                  const roleConf = ROLE_CONFIG[staff.role] ?? ROLE_CONFIG.Cashier;
                   return (
                     <button
                       key={staff.id}
@@ -229,8 +220,8 @@ export default function LoginPage() {
                 </div>
                 <div>
                   <p className="font-semibold text-foreground">{selectedStaff.name}</p>
-                  <div className={`inline-flex items-center gap-1 mt-1 px-2 py-0.5 rounded-full text-xs font-medium border ${ROLE_CONFIG[selectedStaff.role].bg} ${ROLE_CONFIG[selectedStaff.role].color} ${ROLE_CONFIG[selectedStaff.role].border}`}>
-                    {ROLE_CONFIG[selectedStaff.role].icon}
+                  <div className={`inline-flex items-center gap-1 mt-1 px-2 py-0.5 rounded-full text-xs font-medium border ${(ROLE_CONFIG[selectedStaff.role] ?? ROLE_CONFIG.Cashier).bg} ${(ROLE_CONFIG[selectedStaff.role] ?? ROLE_CONFIG.Cashier).color} ${(ROLE_CONFIG[selectedStaff.role] ?? ROLE_CONFIG.Cashier).border}`}>
+                    {(ROLE_CONFIG[selectedStaff.role] ?? ROLE_CONFIG.Cashier).icon}
                     {selectedStaff.role}
                   </div>
                 </div>

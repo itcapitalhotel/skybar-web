@@ -48,12 +48,19 @@ export async function POST(request: Request) {
 
   let upstream: Response;
   try {
+    const forwarded = request.headers.get('x-forwarded-for')
+      ?? request.headers.get('x-real-ip')
+      ?? '';
     upstream = await fetch(`${apiOrigin()}/api/auth/login`, {
       method: 'POST',
-      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+        ...(forwarded ? { 'X-Forwarded-For': forwarded } : {}),
+      },
       body: JSON.stringify({
-        ...(email ? { email } : {}),
         ...(staffId ? { staffId } : {}),
+        ...(!staffId && email ? { email } : {}),
         password,
       }),
       cache: 'no-store',
@@ -72,7 +79,8 @@ export async function POST(request: Request) {
   }
 
   const token = payload && typeof payload === 'object'
-    ? (payload as { token?: unknown }).token
+    ? (payload as { token?: unknown; accessToken?: unknown }).token
+      ?? (payload as { accessToken?: unknown }).accessToken
     : null;
   const refreshToken = payload && typeof payload === 'object'
     ? (payload as { refreshToken?: unknown }).refreshToken

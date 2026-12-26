@@ -24,7 +24,7 @@ type TicketKind = 'bill' | 'invoice' | 'kitchen' | 'cancel' | 'change-table' | '
 const TICKETS: { id: TicketKind; label: string; hint: string }[] = [
   { id: 'bill', label: 'Bill check', hint: 'Unpaid guest check with name, room, and signature' },
   { id: 'invoice', label: 'Paid receipt', hint: 'Commercial invoice after payment' },
-  { id: 'kitchen', label: 'Kitchen', hint: 'Food on the Kitchen printer prints two slips. Drinks, Lounge Area, and Sky Area print one slip.' },
+  { id: 'kitchen', label: 'Kitchen', hint: 'Each category prints to its own printer IP. Food on the Kitchen printer is two slips (SERVICE and CHEF). Other categories print one slip.' },
   { id: 'cancel', label: 'Item cancel', hint: 'Void ticket for the kitchen' },
   { id: 'change-table', label: 'Change table', hint: 'From table to table only — no items' },
   { id: 'change-food', label: 'Change food', hint: 'Selected items moved to another table' },

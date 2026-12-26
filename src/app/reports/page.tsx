@@ -11,7 +11,10 @@ import OrderDetailModal from '@/app/reports/OrderDetailModal';
 import ReopenOrderDialog from '@/app/reports/ReopenOrderDialog';
 import SkyBarShopReport from '@/app/reports/SkyBarShopReport';
 import { buildMenuCategoryLookup, buildShopReportCsv, DEFAULT_REPORT_RATES, type ReportRates } from '@/app/reports/reportDocumentHelpers';
+import Link from 'next/link';
 import DateRangePicker, { businessDateString, todayRange } from '@/components/DateRangePicker';
+import { useAuthRole } from '@/hooks/useAuthUser';
+import { canViewAudit } from '@/lib/navRoles';
 import { toast } from 'sonner';
 import { analyticsApi, configApi, menuApi, menuCategoryApi, ordersApi, tablesApi, zonesApi } from '@/lib/api/client';
 import { checkKey, tenderDisplayName } from '@/app/reports/reportDocumentHelpers';
@@ -26,13 +29,16 @@ import {
 } from '@/lib/staffDisplay';
 import type {
   AnalyticsStaffPerformance,
+  AnalyticsSummary,
   AnalyticsTransaction,
   AnalyticsTransactionDetail,
   OrderDetailsPayment,
   PaymentBreakdown,
+  PrintItemSummaryResponse,
   TableData,
   ZoneData,
 } from '@/lib/api/types';
+import { soldCategoryBucket } from '@/lib/orderFree';
 import { buildTableZoneLookup, resolveZoneFromFields } from '@/lib/zoneResolve';
 import { visibleTableLabel } from '@/lib/tableName';
 
@@ -210,6 +216,8 @@ function mergeTenders(
 }
 
 export default function ReportsPage() {
+  const role = useAuthRole();
+  const showAudit = canViewAudit(role);
   const [lockOpen, setLockOpen] = useState(false);
   const [locked, setLocked] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -238,6 +246,8 @@ export default function ReportsPage() {
   const [venueRates, setVenueRates] = useState<ReportRates>(DEFAULT_REPORT_RATES);
   const [printingLong, setPrintingLong] = useState(false);
   const [printingItems, setPrintingItems] = useState(false);
+  const [lastItemSummary, setLastItemSummary] = useState<PrintItemSummaryResponse | null>(null);
+  const [summaryMix, setSummaryMix] = useState<Pick<AnalyticsSummary, 'foodSales' | 'drinkSales' | 'foodQty' | 'drinkQty' | 'freeQty'> | null>(null);
   const reportGen = useRef(0);
 
   const loadReport = useCallback(async () => {
@@ -254,6 +264,13 @@ export default function ReportsPage() {
         analyticsApi.paymentBreakdown(params).catch(() => [] as PaymentBreakdown[]),
       ]);
       setPaymentBreakdown(breakdown);
+      setSummaryMix({
+        foodSales: analytics.foodSales,
+        drinkSales: analytics.drinkSales,
+        foodQty: analytics.foodQty,
+        drinkQty: analytics.drinkQty,
+        freeQty: analytics.freeQty,
+      });
       const perf = analytics.staffPerformance ?? [];
       registerStaffNames(
         Object.fromEntries(
@@ -487,6 +504,7 @@ export default function ReportsPage() {
       menuLookup,
       paymentBreakdown,
       venueRates,
+      summaryMix,
     );
     const blob = new Blob(['\uFEFF', csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
@@ -559,12 +577,29 @@ export default function ReportsPage() {
         printerName: reportPrinter.name.trim() || undefined,
         printerIp,
         printerPort: port,
+        range: 'custom',
+        from: dateFrom,
+        to: dateTo,
         timezone: venueTimezone,
         zoneId: printZoneId || undefined,
       });
       if (result.printed) {
+        setLastItemSummary(result);
         const qty = Number(result.totalQty);
-        toast.success(Number.isFinite(qty) ? `Item summary printed · ${qty} sold today` : 'Item summary printed');
+        const free = Number(result.freeQty);
+        const period =
+          result.from && result.to
+            ? result.from === result.to
+              ? result.from
+              : `${result.from} – ${result.to}`
+            : dateFrom === dateTo
+              ? dateFrom
+              : `${dateFrom} – ${dateTo}`;
+        toast.success(
+          Number.isFinite(qty)
+            ? `Item summary printed · ${qty} sold${Number.isFinite(free) && free > 0 ? ` · ${free} FREE` : ''} · ${period}`
+            : `Item summary printed · ${period}`,
+        );
       } else {
         toast.error(result.message || 'The item summary did not print');
       }
@@ -595,6 +630,12 @@ export default function ReportsPage() {
             </h1>
             <p className="text-sm text-muted-foreground mt-0.5">
               Summary, payment breakdown, and line-item detail — print or export for accounting.
+              {showAudit ? (
+                <>
+                  {' '}
+                  <Link href="/audit" className="text-primary hover:underline">Audit / Activity</Link>
+                </>
+              ) : null}
             </p>
             <p className="text-xs text-muted-foreground mt-1">
               {reportPrinter.ip
@@ -636,7 +677,11 @@ export default function ReportsPage() {
             <button
               onClick={() => void handlePrintItemSummary()}
               disabled={printingItems}
-              title={reportPrinter.ip ? `Today's item quantities to ${reportPrinter.ip}:${reportPrinter.port || 9100}` : 'Set the printer IP in Admin Config'}
+              title={
+                reportPrinter.ip
+                  ? `Item quantities for ${dateFrom === dateTo ? dateFrom : `${dateFrom} – ${dateTo}`} to ${reportPrinter.ip}:${reportPrinter.port || 9100}`
+                  : 'Set the printer IP in Admin Config'
+              }
               className="flex items-center gap-2 px-3 py-2 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-300 hover:bg-amber-500/25 text-xs font-semibold transition-all disabled:opacity-50"
             >
               <ClipboardList size={14} />
@@ -689,6 +734,47 @@ export default function ReportsPage() {
           </div>
         )}
 
+        {lastItemSummary?.items?.length ? (
+          <div className="glass-card rounded-xl border border-border p-4 print:hidden">
+            <h2 className="text-sm font-semibold text-foreground mb-1">
+              Item summary
+              {lastItemSummary.from && lastItemSummary.to
+                ? ` · ${lastItemSummary.from === lastItemSummary.to ? lastItemSummary.from : `${lastItemSummary.from} – ${lastItemSummary.to}`}`
+                : lastItemSummary.businessDate
+                  ? ` · ${lastItemSummary.businessDate}`
+                  : ` · ${dateFrom === dateTo ? dateFrom : `${dateFrom} – ${dateTo}`}`}
+            </h2>
+            <p className="text-xs text-muted-foreground mb-3">
+              Food {lastItemSummary.foodQty ?? '—'} · Drink {lastItemSummary.drinkQty ?? '—'} · Free items {lastItemSummary.freeQty ?? 0} · Total {lastItemSummary.totalQty ?? '—'}
+            </p>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {(['Food', 'Drink'] as const).map((bucket) => {
+                const rows = (lastItemSummary.items ?? []).filter((i) => soldCategoryBucket(i.category) === bucket);
+                return (
+                  <div key={bucket}>
+                    <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground mb-2">{bucket}</p>
+                    {rows.length === 0 ? (
+                      <p className="text-xs text-muted-foreground">No {bucket.toLowerCase()} sold.</p>
+                    ) : (
+                      <ul className="space-y-1 text-sm">
+                        {rows.map((row) => (
+                          <li key={`${bucket}-${row.name}`} className="flex justify-between gap-3">
+                            <span className="truncate text-foreground">{row.name}</span>
+                            <span className="tabular-nums text-muted-foreground shrink-0">
+                              {row.qty}
+                              {row.freeQty ? <span className="text-emerald-400"> · {row.freeQty} FREE</span> : null}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        ) : null}
+
         <SkyBarShopReport
           dateFrom={dateFrom}
           dateTo={dateTo}
@@ -696,6 +782,7 @@ export default function ReportsPage() {
           orderDetails={filteredOrderDetails}
           paymentBreakdown={paymentBreakdown}
           menuLookup={menuLookup}
+          summaryMix={summaryMix}
           rates={venueRates}
           loading={loading || loadingDetails}
           onViewOrder={(paymentId) => {

@@ -15,6 +15,7 @@ import {
   uniqueChecks,
   type ReportRates,
 } from '@/app/reports/reportDocumentHelpers';
+import { billedLineTotal, isFreeLine } from '@/lib/orderFree';
 
 export type AnalyticsBucket = 'hourly' | 'daily' | 'weekly' | 'monthly' | 'yearly';
 
@@ -193,20 +194,22 @@ export function zonesFromChecks(
 
 export function itemsFromChecks(
   details: AnalyticsTransactionDetail[],
-): Array<{ name: string; qty: number; revenue: number; category: string }> {
-  const map = new Map<string, { name: string; qty: number; revenue: number; category: string }>();
+): Array<{ name: string; qty: number; revenue: number; category: string; freeQty: number }> {
+  const map = new Map<string, { name: string; qty: number; revenue: number; category: string; freeQty: number }>();
   for (const detail of uniqueChecks(details)) {
     const share = reportRevenueShare(detail);
-    if (share <= 0) continue;
     for (const item of detail.items ?? []) {
       if (item.status === 'Voided') continue;
       const name = String(item.name || 'Item').trim();
       const category = String(item.categoryType || 'Other');
-      const qty = (Number(item.qty) || 1) * share;
-      const revenue = (Number(item.unitPrice) || 0) * (Number(item.qty) || 1) * share;
-      const prev = map.get(name) ?? { name, qty: 0, revenue: 0, category };
+      const qty = Math.max(0, Number(item.qty) || 0);
+      if (qty <= 0) continue;
+      const freeQty = isFreeLine(item) ? qty : 0;
+      const revenue = share > 0 ? billedLineTotal(item) * share : 0;
+      const prev = map.get(name) ?? { name, qty: 0, revenue: 0, category, freeQty: 0 };
       prev.qty += qty;
       prev.revenue += revenue;
+      prev.freeQty += freeQty;
       map.set(name, prev);
     }
   }
@@ -214,6 +217,7 @@ export function itemsFromChecks(
     .map((row) => ({
       ...row,
       qty: Math.round(row.qty * 100) / 100,
+      freeQty: Math.round(row.freeQty * 100) / 100,
       revenue: roundMoney(row.revenue),
     }))
     .sort((a, b) => b.qty - a.qty || b.revenue - a.revenue);

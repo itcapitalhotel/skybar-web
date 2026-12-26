@@ -9,7 +9,8 @@ import type { EntType, PaymentMethod, PaymentTender, PrintSplitReceiptLine, Spli
 import EntTypePicker from '@/components/EntTypePicker';
 import { FALLBACK_ENT_TYPES, normalizeEntTypes } from '@/lib/entPayment';
 import { findZone } from '@/lib/zoneResolve';
-import { formatChangeRiel } from '@/lib/receiptMoney';
+import { formatChangeRiel, parseRielInput, rielToUsd, usdToRiel } from '@/lib/receiptMoney';
+import { applyDepositAcrossShares } from '@/lib/bookingDeposit';
 import {
   explodeItemsToUnits,
   isValidItemPartition,
@@ -41,6 +42,7 @@ interface SplitBillModalProps {
   /** Display label (e.g. V3) */
   tableLabel?: string;
   guestCount?: number;
+  depositAmount?: number;
   onSplitComplete?: (tables?: TableData[]) => void;
   /** After unpaid split bill checks print (table → bill) — refresh floor, keep modal open */
   onBillCheckPrinted?: () => void;
@@ -237,6 +239,7 @@ export default function SplitBillModal({
   tableId,
   tableLabel,
   guestCount = 1,
+  depositAmount = 0,
   onSplitComplete,
   onBillCheckPrinted,
   tables: tablesProp,
@@ -250,6 +253,7 @@ export default function SplitBillModal({
   const [guestMethods, setGuestMethods] = useState<PaymentMethod[]>(['card', 'card']);
   const [guestExtras, setGuestExtras] = useState<PaymentMethod[][]>([[], []]);
   const [guestCashIn, setGuestCashIn] = useState<string[]>(['', '']);
+  const [guestCashRiel, setGuestCashRiel] = useState<string[]>(['', '']);
   const [guestRooms, setGuestRooms] = useState<string[]>(['', '']);
   const [guestPartAmounts, setGuestPartAmounts] = useState<Record<string, string>[]>([{}, {}]);
   const [guestCardNames, setGuestCardNames] = useState<CardBrand[]>(['Visa', 'Visa']);
@@ -293,6 +297,7 @@ export default function SplitBillModal({
     setGuestMethods(['card', 'card']);
     setGuestExtras([[], []]);
     setGuestCashIn(['', '']);
+    setGuestCashRiel(['', '']);
     setGuestRooms(['', '']);
     setGuestPartAmounts([{}, {}]);
     setGuestCardNames(['Visa', 'Visa']);
@@ -431,6 +436,10 @@ export default function SplitBillModal({
       return Array.from({ length: splitCount }, (_, i) => prev[i] ?? []);
     });
     setGuestCashIn(prev => {
+      if (prev.length === splitCount) return prev;
+      return Array.from({ length: splitCount }, (_, i) => prev[i] ?? '');
+    });
+    setGuestCashRiel(prev => {
       if (prev.length === splitCount) return prev;
       return Array.from({ length: splitCount }, (_, i) => prev[i] ?? '');
     });
@@ -696,7 +705,7 @@ export default function SplitBillModal({
         : fields.entType;
       if (!type?.trim()) return `Select an ENT type for ${label}`;
     }
-    if (methods.length > 1) {
+    if (methods.length > 1 && amountDue > 0) {
       const parts = fields.tenders ?? [];
       if (parts.some(t => (t.amount ?? 0) <= 0)) return `Each method for ${label} needs an amount`;
       const sum = parts.reduce((s, t) => s + (t.amount ?? 0), 0);
@@ -797,7 +806,7 @@ export default function SplitBillModal({
         itemIds: [...new Set(guestItemIds.get(idx + 1) ?? [])],
         amount: row.amount,
         tip: 0,
-      })).filter((s) => s.itemIds.length > 0 && s.amount > 0);
+      })).filter((s) => s.itemIds.length > 0);
     } else {
       const guestItemIds = await materializeByItemAssignments(splitUnits, staffId);
       splits = Array.from({ length: splitCount }).map((_, i) => {
@@ -962,8 +971,9 @@ export default function SplitBillModal({
 
       if (mode === 'equal') {
         const shares = equalShares(total, splitCount);
+        const dues = applyDepositAcrossShares(shares, depositAmount);
         const itemGroups = partitionItemsEvenly(lineItems, splitCount);
-        splits = shares.map((amount, i) => withCardFields({
+        splits = dues.map((amount, i) => withCardFields({
           guestLabel: `Guest ${i + 1}`,
           itemIds: itemGroups[i] ?? [],
           method: guestMethods[i] ?? 'card',
@@ -973,12 +983,13 @@ export default function SplitBillModal({
         const active = guestAmounts
           .map((a, i) => ({ amount: Math.round(a * 100) / 100, guestIndex: i }))
           .filter(x => x.amount > 0);
+        const dues = applyDepositAcrossShares(active.map((x) => x.amount), depositAmount);
         const itemGroups = partitionItemsByAmounts(lineItems, active.map(x => x.amount));
         splits = active.map((row, idx) => withCardFields({
           guestLabel: `Guest ${row.guestIndex + 1}`,
           itemIds: itemGroups[idx] ?? [],
           method: guestMethods[row.guestIndex] ?? 'card',
-          amount: row.amount,
+          amount: dues[idx] ?? 0,
         }, row.guestIndex));
       } else {
         const staffId = getAuthUser()?.id;
@@ -1005,15 +1016,16 @@ export default function SplitBillModal({
         const shareSum = shareAmounts.reduce((a, v) => a + v, 0);
         const shareRemainder = Math.round((total - shareSum) * 100) / 100;
         if (shareAmounts.length > 0) shareAmounts[shareAmounts.length - 1] += shareRemainder;
+        const dues = applyDepositAcrossShares(shareAmounts, depositAmount);
 
         splits = guests.map((g, idx) => withCardFields({
           guestLabel: `Guest ${g.guestNum}`,
           itemIds: g.ids,
           method: guestMethods[g.guestNum - 1] ?? 'card',
-          amount: shareAmounts[idx] ?? 0,
-        }, g.guestNum - 1)).filter((s) => s.itemIds.length > 0 && s.amount > 0);
+          amount: dues[idx] ?? 0,
+        }, g.guestNum - 1)).filter((s) => s.itemIds.length > 0);
 
-        splits = splits.filter((s) => s.itemIds.length > 0 && s.amount > 0);
+        splits = splits.filter((s) => s.itemIds.length > 0);
 
         if (splits.length === 0) {
           toast.error('No split payments to process');
@@ -1047,7 +1059,7 @@ export default function SplitBillModal({
         return;
       }
 
-      splits = splits.filter(s => s.itemIds.length > 0 && s.amount > 0);
+      splits = splits.filter(s => s.itemIds.length > 0);
 
       if (splits.length === 0) {
         toast.error('No split payments to process');
@@ -1091,25 +1103,29 @@ export default function SplitBillModal({
   };
 
   const dueForGuest = (index: number): number => {
-    if (mode === 'amount') return Math.round((guestAmounts[index] ?? 0) * 100) / 100;
-    if (mode === 'equal') return equalShares(total, splitCount)[index] ?? 0;
-    const guestNum = index + 1;
-    const orderSub = splitUnits.reduce((sum, unit) => sum + unit.price, 0);
-    if (orderSub <= 0) return 0;
-    const guests = Array.from({ length: splitCount }, (_, i) => i + 1)
-      .filter((n) => splitUnits.some((unit) => assignments[unit.key] === n));
-    const amounts = guests.map((n) => {
-      const sub = splitUnits
-        .filter((unit) => assignments[unit.key] === n)
-        .reduce((sum, unit) => sum + unit.price, 0);
-      return Math.round((sub / orderSub) * total * 100) / 100;
-    });
-    const shareSum = amounts.reduce((sum, value) => sum + value, 0);
-    if (amounts.length > 0) {
-      amounts[amounts.length - 1] += Math.round((total - shareSum) * 100) / 100;
-    }
-    const pos = guests.indexOf(guestNum);
-    return pos >= 0 ? amounts[pos] : 0;
+    const billFor = (i: number): number => {
+      if (mode === 'amount') return Math.round((guestAmounts[i] ?? 0) * 100) / 100;
+      if (mode === 'equal') return equalShares(total, splitCount)[i] ?? 0;
+      const guestNum = i + 1;
+      const orderSub = splitUnits.reduce((sum, unit) => sum + unit.price, 0);
+      if (orderSub <= 0) return 0;
+      const guests = Array.from({ length: splitCount }, (_, g) => g + 1)
+        .filter((n) => splitUnits.some((unit) => assignments[unit.key] === n));
+      const amounts = guests.map((n) => {
+        const sub = splitUnits
+          .filter((unit) => assignments[unit.key] === n)
+          .reduce((sum, unit) => sum + unit.price, 0);
+        return Math.round((sub / orderSub) * total * 100) / 100;
+      });
+      const shareSum = amounts.reduce((sum, value) => sum + value, 0);
+      if (amounts.length > 0) {
+        amounts[amounts.length - 1] += Math.round((total - shareSum) * 100) / 100;
+      }
+      const pos = guests.indexOf(guestNum);
+      return pos >= 0 ? amounts[pos] : 0;
+    };
+    const bills = Array.from({ length: splitCount }, (_, i) => billFor(i));
+    return applyDepositAcrossShares(bills, depositAmount)[index] ?? 0;
   };
 
   const renderGuestPay = (index: number, amountDue: number) => {
@@ -1205,29 +1221,66 @@ export default function SplitBillModal({
                 />
               </div>
             )}
-            <div className="flex items-center gap-2">
-              <span className="text-[10px] text-muted-foreground w-12">Handed</span>
-              <input
-                type="number"
-                inputMode="decimal"
-                step="0.01"
-                min={0}
-                value={guestCashIn[index] ?? ''}
-                onChange={(e) => {
-                  const value = e.target.value;
-                  setGuestCashIn((prev) => {
-                    const next = [...prev];
-                    next[index] = value;
-                    return next;
-                  });
-                }}
-                placeholder={cashPortion.toFixed(2)}
-                className="h-8 w-28 rounded-lg border border-border bg-muted/20 px-2 text-xs text-tabular"
-              />
+            <p className="text-[10px] text-muted-foreground">
+              Due ${cashPortion.toFixed(2)} · {formatChangeRiel(cashPortion)}
+            </p>
+            <div className="grid grid-cols-2 gap-2">
+              <div className="flex items-center gap-1.5">
+                <span className="text-[10px] text-muted-foreground w-8">$</span>
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  step="0.01"
+                  min={0}
+                  value={guestCashIn[index] ?? ''}
+                  onChange={(e) => {
+                    const value = e.target.value;
+                    setGuestCashIn((prev) => {
+                      const next = [...prev];
+                      next[index] = value;
+                      return next;
+                    });
+                    setGuestCashRiel((prev) => {
+                      const next = [...prev];
+                      next[index] = value.trim() === '' ? '' : String(usdToRiel(parseFloat(value) || 0));
+                      return next;
+                    });
+                  }}
+                  placeholder={cashPortion.toFixed(2)}
+                  aria-label="Cash received in US dollars"
+                  className="h-8 w-full rounded-lg border border-border bg-muted/20 px-2 text-xs text-tabular"
+                />
+              </div>
+              <div className="flex items-center gap-1.5">
+                <span className="text-[10px] text-muted-foreground w-8">៛</span>
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  step="100"
+                  min={0}
+                  value={guestCashRiel[index] ?? ''}
+                  onChange={(e) => {
+                    const value = e.target.value;
+                    setGuestCashRiel((prev) => {
+                      const next = [...prev];
+                      next[index] = value;
+                      return next;
+                    });
+                    setGuestCashIn((prev) => {
+                      const next = [...prev];
+                      next[index] = value.trim() === '' ? '' : rielToUsd(parseRielInput(value)).toFixed(2);
+                      return next;
+                    });
+                  }}
+                  placeholder={String(usdToRiel(cashPortion))}
+                  aria-label="Cash received in riel"
+                  className="h-8 w-full rounded-lg border border-border bg-muted/20 px-2 text-xs text-tabular"
+                />
+              </div>
             </div>
             <p className={`text-[11px] font-semibold ${cashChange < -0.009 ? 'text-rose-400' : 'text-emerald-400'}`}>
               {cashChange < -0.009
-                ? `Short $${Math.abs(cashChange).toFixed(2)}`
+                ? `Short $${Math.abs(cashChange).toFixed(2)} · ${formatChangeRiel(Math.abs(cashChange))}`
                 : `Give the guest $${cashChange.toFixed(2)} · អាប់ ${formatChangeRiel(cashChange)}`}
             </p>
           </div>
@@ -1291,6 +1344,7 @@ export default function SplitBillModal({
               </h3>
               <p className="text-xs text-muted-foreground">
                 Table {displayTable} · ${total.toFixed(2)} total
+                {Number(depositAmount) > 0 ? ` · deposit $${Number(depositAmount).toFixed(2)}` : ''}
                 {mode !== 'totable' && mode !== 'amount' ? ` → ${checkLabels.join(', ')}` : ''}
               </p>
             </div>
@@ -1351,7 +1405,11 @@ export default function SplitBillModal({
                 <div key={`equal-share-${i}`} className="flex justify-between text-sm">
                   <span className="text-muted-foreground">{label}</span>
                   <span className="text-primary font-bold text-tabular">
-                    ${equalShares(total, splitCount)[i]?.toFixed(2)}
+                    ${dueForGuest(i).toFixed(2)}
+                    {Number(depositAmount) > 0
+                      && Math.abs(dueForGuest(i) - (equalShares(total, splitCount)[i] ?? 0)) > 0.009
+                      ? ` due`
+                      : ''}
                   </span>
                 </div>
               ))}
@@ -1383,7 +1441,7 @@ export default function SplitBillModal({
                       />
                     </div>
                   </div>
-                  {renderGuestPay(i, Math.round((amt || 0) * 100) / 100)}
+                  {renderGuestPay(i, dueForGuest(i))}
                 </div>
               ))}
               <button

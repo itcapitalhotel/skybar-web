@@ -14,8 +14,8 @@ export const FALLBACK_ENT_TYPES: EntTypeOption[] = [
 export function isEntMethod(method?: string | null): boolean {
   const name = (method ?? '').trim().toLowerCase();
   if (!name) return false;
-  if (name === 'ent' || name === 'entertainment') return true;
-  return name.startsWith('ent ') || name.startsWith('ent-') || name.startsWith('ent_');
+  if (name === 'ent' || name === 'entertainment' || name === 'total ent') return true;
+  return name.startsWith('ent ') || name.startsWith('ent-') || name.startsWith('ent_') || name.startsWith('total ent');
 }
 
 export function normalizeEntTypes(raw: unknown): EntTypeOption[] {

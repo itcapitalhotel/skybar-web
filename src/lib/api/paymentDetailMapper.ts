@@ -9,6 +9,7 @@ import type {
   OrderTransferRecord,
 } from './types';
 import { visibleTableLabel } from '@/lib/tableName';
+import { parseFreeFields } from '@/lib/orderFree';
 
 function str(v: unknown): string | undefined {
   if (v == null) return undefined;
@@ -80,11 +81,12 @@ function mapItems(raw: unknown): OrderItem[] {
   if (!Array.isArray(raw)) return [];
   return raw.map((row) => {
     const o = row as Record<string, unknown>;
+    const freeFields = parseFreeFields(o);
     return {
       id: String(o.id ?? ''),
       name: String(o.name ?? 'Item'),
       khmerName: str(o.khmerName ?? o.khmer_name),
-      qty: num(o.qty) ?? 1,
+      qty: num(o.qty ?? o.quantity ?? o.count) ?? 1,
       unitPrice: num(o.unitPrice ?? o.unit_price) ?? 0,
       status: (o.status as OrderItem['status']) ?? 'Served',
       notes: str(o.notes ?? o.note),
@@ -92,6 +94,9 @@ function mapItems(raw: unknown): OrderItem[] {
       menuItemId: str(o.menuItemId ?? o.menu_item_id),
       categoryId: str(o.categoryId ?? o.category_id),
       categoryType: (str(o.categoryType ?? o.category_type) as OrderItem['categoryType']) || undefined,
+      discountAmount: freeFields.discountAmount,
+      discountPercent: freeFields.discountPercent,
+      free: freeFields.free,
       voidedByStaffId: str(o.voidedByStaffId ?? o.voided_by_staff_id),
       voidedByStaffName: str(o.voidedByStaffName ?? o.voided_by_staff_name),
       voidedAt: str(o.voidedAt ?? o.voided_at),
@@ -228,6 +233,9 @@ function mapPayments(raw: unknown): OrderDetailsPayment[] | undefined {
       splitItemIds: Array.isArray(split?.itemIds ?? split?.item_ids)
         ? ((split?.itemIds ?? split?.item_ids) as unknown[]).map((id) => String(id))
         : null,
+      deposit: num(p.deposit ?? p.depositAmount ?? p.deposit_amount) ?? null,
+      depositMethod: str(p.depositMethod ?? p.deposit_method) ?? null,
+      amountDue: num(p.amountDue ?? p.amount_due) ?? null,
     };
   });
 }
@@ -360,6 +368,9 @@ export function normalizeOrderDetailResponse(raw: Record<string, unknown>): Anal
     items: mapItems(raw.items),
     payments,
     receiptUrl: str(raw.receiptUrl ?? raw.receipt_url),
+    deposit: num(raw.deposit ?? raw.depositAmount ?? raw.deposit_amount) ?? primary?.deposit ?? undefined,
+    depositMethod: str(raw.depositMethod ?? raw.deposit_method) ?? primary?.depositMethod ?? null,
+    amountDue: num(raw.amountDue ?? raw.amount_due) ?? primary?.amountDue ?? undefined,
   };
 
   return detail;

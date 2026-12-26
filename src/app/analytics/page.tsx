@@ -1,17 +1,18 @@
 'use client';
 
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import TopNav from '@/components/TopNav';
 import LockModal from '@/components/LockModal';
 import {
   TrendingUp, BarChart2, Users, Clock,
-  RefreshCw, DollarSign, Repeat, Award, MapPin, CreditCard, Star,
+  RefreshCw, DollarSign, Repeat, Award, MapPin, CreditCard, Star, X, Search,
 } from 'lucide-react';
 import DateRangePicker, { type DateRangeValue } from '@/components/DateRangePicker';
 import { analyticsApi, configApi, dashboardApi, zonesApi } from '@/lib/api/client';
 import type {
   AnalyticsQueryParams,
   AnalyticsRevenueSeriesPoint,
+  AnalyticsSoldItemsResponse,
   AnalyticsTransactionDetail,
   AnalyticsZoneRevenue,
   DashboardSummary,
@@ -23,13 +24,13 @@ import { isEntMethod } from '@/lib/entPayment';
 import { DEFAULT_REPORT_RATES, type ReportRates } from '@/app/reports/reportDocumentHelpers';
 import {
   filterChecksByOpenedRange,
-  itemsFromChecks,
   kpisFromChecks,
   paymentsFromChecks,
   seriesFromChecks,
   staffFromChecks,
   zonesFromChecks,
 } from '@/app/analytics/fromCheckDetails';
+import { soldCategoryBucket } from '@/lib/orderFree';
 import {
   Bar,
   BarChart,
@@ -66,9 +67,12 @@ const REVENUE_VIEWS: { id: RevenueGranularity; label: string }[] = [
 
 interface TopItem {
   name: string;
+  menuItemId?: string;
+  size?: string;
   qty: number;
   revenue: number;
   category: string;
+  freeQty?: number;
 }
 
 interface TableTurnover {
@@ -502,6 +506,8 @@ const CATEGORY_COLORS: Record<string, string> = {
   Cocktails: '#f59e0b',
   Food: '#10b981',
   food: '#10b981',
+  Drink: '#f59e0b',
+  drink: '#f59e0b',
   Bottles: '#a855f7',
   Beer: '#06b6d4',
   Spirits: '#f59e0b',
@@ -509,6 +515,66 @@ const CATEGORY_COLORS: Record<string, string> = {
   Hookah: '#ec4899',
   Bites: '#10b981',
 };
+
+function mapTopSoldItem(i: {
+  name: string;
+  menuItemId?: string;
+  size?: string | null;
+  qty?: number;
+  revenue?: number;
+  category?: string;
+  freeQty?: number;
+}): TopItem {
+  const size = String(i.size ?? '').trim();
+  return {
+    name: i.name,
+    menuItemId: i.menuItemId,
+    size: size || undefined,
+    qty: Number(i.qty) || 0,
+    revenue: Number(i.revenue) || 0,
+    category: i.category || 'Other',
+    freeQty: Number(i.freeQty) || 0,
+  };
+}
+
+function categoryLabel(category: string): string {
+  return soldCategoryBucket(category) ?? category;
+}
+
+function TopSoldItemRow({ item, rank, maxQty }: { item: TopItem; rank: number; maxQty: number }) {
+  const pct = maxQty > 0 ? (item.qty / maxQty) * 100 : 0;
+  const catColor = CATEGORY_COLORS[item.category] ?? CATEGORY_COLORS[categoryLabel(item.category)] ?? '#64748b';
+  const label = categoryLabel(item.category);
+  return (
+    <div className="flex items-center gap-3">
+      <span className="text-xs font-bold text-muted-foreground w-4 text-right">{rank}</span>
+      <div className="flex-1 min-w-0">
+        <div className="flex items-center justify-between mb-1">
+          <span className="text-xs font-medium text-foreground truncate pr-2">
+            {item.name}
+            {item.size ? <span className="text-muted-foreground font-normal"> · {item.size}</span> : null}
+          </span>
+          <div className="flex items-center gap-2 flex-shrink-0">
+            <span
+              className="text-[10px] px-1.5 py-0.5 rounded-md font-medium"
+              style={{ background: `${catColor}15`, color: catColor }}
+            >
+              {label}
+            </span>
+            <span className="text-xs font-semibold text-foreground">
+              {item.qty}
+              {item.freeQty ? <span className="text-[10px] text-emerald-400 font-medium"> · FREE {item.freeQty}</span> : null}
+            </span>
+          </div>
+        </div>
+        <div className="h-1.5 rounded-full bg-muted/30 overflow-hidden">
+          <div className="h-full rounded-full transition-all duration-500" style={{ width: `${pct}%`, background: catColor }} />
+        </div>
+      </div>
+      <span className="text-xs text-muted-foreground w-16 text-right">{money(item.revenue)}</span>
+    </div>
+  );
+}
 
 function RevenueTooltip({
   active,
@@ -604,10 +670,24 @@ export default function AnalyticsPage() {
   const [zoneLoading, setZoneLoading] = useState(false);
 
   const [totalRevenue, setTotalRevenue] = useState(0);
+  const [foodSales, setFoodSales] = useState(0);
+  const [drinkSales, setDrinkSales] = useState(0);
+  const [foodQty, setFoodQty] = useState(0);
+  const [drinkQty, setDrinkQty] = useState(0);
+  const [freeQty, setFreeQty] = useState(0);
   const [totalOrders, setTotalOrders] = useState(0);
   const [avgOrderValue, setAvgOrderValue] = useState(0);
   const [totalCovers, setTotalCovers] = useState(0);
   const [topItems, setTopItems] = useState<TopItem[]>([]);
+  const [soldItemCount, setSoldItemCount] = useState(0);
+  const [itemsModalOpen, setItemsModalOpen] = useState(false);
+  const [itemSearch, setItemSearch] = useState('');
+  const [itemCategoryFilter, setItemCategoryFilter] = useState<'all' | 'Food' | 'Drink'>('all');
+  const [soldItemsLoading, setSoldItemsLoading] = useState(false);
+  const [soldItemsError, setSoldItemsError] = useState<string | null>(null);
+  const [soldItemsData, setSoldItemsData] = useState<AnalyticsSoldItemsResponse | null>(null);
+  const itemSearchRef = useRef<HTMLInputElement>(null);
+  const soldItemsQueryKey = useRef<string>('');
   const [turnover, setTurnover] = useState<TableTurnover[]>([]);
   const [staffPerf, setStaffPerf] = useState<StaffPerformance[]>([]);
   const [dashboard, setDashboard] = useState<DashboardSummary>(EMPTY_DASHBOARD);
@@ -698,19 +778,45 @@ export default function AnalyticsPage() {
       : selectedZoneMeta?.color || '#06b6d4';
   const selectedZoneLabel =
     selectedZone === 'all' ? 'All Zones' : selectedZoneMeta?.zone || selectedZone;
+  const soldRangeFrom = soldItemsData?.from || pickerRange.from;
+  const soldRangeTo = soldItemsData?.to || pickerRange.to;
+  const soldRangeLabel = soldRangeFrom === soldRangeTo ? soldRangeFrom : `${soldRangeFrom} – ${soldRangeTo}`;
+  const previewItems = topItems;
+  const previewMaxQty = topItems[0]?.qty || 1;
+  const showSeeAll = soldItemCount > topItems.length;
+  const soldItemsRows = useMemo(
+    () => (soldItemsData?.items ?? []).map(mapTopSoldItem),
+    [soldItemsData],
+  );
+  const filteredSoldItems = useMemo(() => {
+    const q = itemSearch.trim().toLowerCase();
+    return soldItemsRows
+      .map((item, index) => ({ item, rank: index + 1 }))
+      .filter(({ item }) => {
+        const bucket = soldCategoryBucket(item.category);
+        if (itemCategoryFilter !== 'all' && bucket !== itemCategoryFilter) return false;
+        if (!q) return true;
+        const name = item.name.toLowerCase();
+        const size = String(item.size ?? '').toLowerCase();
+        const category = String(item.category ?? '').toLowerCase();
+        const free = item.freeQty ? 'free complimentary' : '';
+        return name.includes(q) || size.includes(q) || category.includes(q) || free.includes(q);
+      });
+  }, [itemSearch, itemCategoryFilter, soldItemsRows]);
 
   const applySummaryPanels = (data: Awaited<ReturnType<typeof analyticsApi.summary>>, zones: ZoneData[]) => {
     setTotalRevenue(Number(data.totalRevenue) || 0);
     setTotalOrders(Number(data.totalOrders) || 0);
     setAvgOrderValue(Number(data.avgOrderValue) || 0);
     setTotalCovers(Number(data.totalCovers) || 0);
+    setFoodSales(Number(data.foodSales) || 0);
+    setDrinkSales(Number(data.drinkSales) || 0);
+    setFoodQty(Number(data.foodQty) || 0);
+    setDrinkQty(Number(data.drinkQty) || 0);
+    setFreeQty(Number(data.freeQty) || 0);
+    setSoldItemCount(Number(data.soldItemCount) || (data.topItems ?? []).length);
 
-    setTopItems((data.topItems ?? []).map((i) => ({
-      name: i.name,
-      qty: Number(i.qty) || 0,
-      revenue: Number(i.revenue) || 0,
-      category: i.category,
-    })));
+    setTopItems((data.topItems ?? []).map(mapTopSoldItem));
 
     setTurnover((data.tableTurnover ?? []).map((t) => {
       const matched = findZone(zones, t.zoneId) || findZone(zones, t.zone);
@@ -799,6 +905,8 @@ export default function AnalyticsPage() {
         analyticsApi.revenueSeries(seriesQuery).catch(() => [] as AnalyticsRevenueSeriesPoint[]),
         analyticsApi.zoneRevenue(query).catch(() => [] as AnalyticsZoneRevenue[]),
       ]);
+      setSoldItemsData(null);
+      soldItemsQueryKey.current = '';
 
       const scoped = filterChecksByOpenedRange(details, from, to, tz);
       if (scoped.length > 0) {
@@ -823,7 +931,15 @@ export default function AnalyticsPage() {
           return 'all';
         });
 
-        setTopItems(itemsFromChecks(scoped));
+        setTopItems((summary?.topItems ?? []).map(mapTopSoldItem));
+        setSoldItemCount(Number(summary?.soldItemCount) || (summary?.topItems ?? []).length);
+        if (summary) {
+          setFoodSales(Number(summary.foodSales) || 0);
+          setDrinkSales(Number(summary.drinkSales) || 0);
+          setFoodQty(Number(summary.foodQty) || 0);
+          setDrinkQty(Number(summary.drinkQty) || 0);
+          setFreeQty(Number(summary.freeQty) || 0);
+        }
         setStaffPerf(staffFromChecks(scoped, rates).map((s) => ({
           ...s,
           avatar: '',
@@ -877,6 +993,8 @@ export default function AnalyticsPage() {
       setApiChartData([]);
       setApiZoneSeriesRaw([]);
       setTopItems([]);
+      setSoldItemCount(0);
+      setSoldItemsData(null);
       setTurnover([]);
       setStaffPerf([]);
       setPaymentBreakdown([]);
@@ -926,6 +1044,33 @@ export default function AnalyticsPage() {
     void fetchDashboard();
   };
 
+  const openSoldItems = async () => {
+    const from = pickerRange.from;
+    const to = pickerRange.to;
+    if (!from || !to) return;
+    setItemSearch('');
+    setItemCategoryFilter('all');
+    setItemsModalOpen(true);
+    const params: AnalyticsQueryParams = {
+      ...buildQuery(preset, from, to, timezone),
+      ...(selectedZone !== 'all' ? { zoneId: selectedZone } : {}),
+    };
+    const key = JSON.stringify(params);
+    if (soldItemsData && soldItemsQueryKey.current === key) return;
+    setSoldItemsLoading(true);
+    setSoldItemsError(null);
+    try {
+      const result = await analyticsApi.soldItems(params);
+      soldItemsQueryKey.current = key;
+      setSoldItemsData(result);
+      if (typeof result.itemCount === 'number') setSoldItemCount(result.itemCount);
+    } catch (err) {
+      setSoldItemsError(err instanceof Error ? err.message : 'Could not load sold items');
+    } finally {
+      setSoldItemsLoading(false);
+    }
+  };
+
   const applyPreset = (id: Exclude<DatePreset, 'custom'>) => {
     const next = presetToRange(id, timezone);
     setPreset(id);
@@ -965,6 +1110,19 @@ export default function AnalyticsPage() {
     setSelectedZone(zoneId);
     void fetchZoneAnalytics(preset, pickerRange.from, pickerRange.to, zoneGranularity, timezone, zoneId);
   };
+
+  useEffect(() => {
+    if (!itemsModalOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setItemsModalOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    const focusTimer = window.setTimeout(() => itemSearchRef.current?.focus(), 50);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.clearTimeout(focusTimer);
+    };
+  }, [itemsModalOpen]);
 
   useEffect(() => {
     let cancelled = false;
@@ -1070,9 +1228,9 @@ export default function AnalyticsPage() {
         <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
           {[
             { label: 'Total Revenue', value: money(totalRevenue), sub: `${totalOrders} closed checks · ENT excluded`, icon: <DollarSign size={16} />, color: '#06b6d4' },
-            { label: 'Avg Order Value', value: money(avgOrderValue), sub: 'per closed check', icon: <TrendingUp size={16} />, color: '#10b981' },
-            { label: viewCopy.peakLabel, value: peakPoint.revenue > 0 ? (peakPoint.fullLabel || peakPoint.label) : '—', sub: money(peakPoint.revenue), icon: <Clock size={16} />, color: '#f59e0b' },
-            { label: 'Total Covers', value: totalCovers.toString(), sub: 'guests served', icon: <Users size={16} />, color: '#a855f7' },
+            { label: 'Food', value: money(foodSales), sub: `${foodQty} sold · excludes FREE $`, icon: <TrendingUp size={16} />, color: '#10b981' },
+            { label: 'Drink', value: money(drinkSales), sub: `${drinkQty} sold · excludes FREE $`, icon: <TrendingUp size={16} />, color: '#f59e0b' },
+            { label: 'Free items', value: String(freeQty), sub: 'qty counted, $0 sales', icon: <Users size={16} />, color: '#a855f7' },
             { label: 'Active Tables', value: String(dashboard.activeTables ?? 0), sub: 'open now', icon: <MapPin size={16} />, color: '#ec4899' },
             { label: 'Awaiting Bill', value: String(dashboard.awaitingBill ?? 0), sub: 'ready to close', icon: <CreditCard size={16} />, color: '#64748b' },
           ].map((kpi) => (
@@ -1428,42 +1586,33 @@ export default function AnalyticsPage() {
         {/* Top Items + Payment Methods + Table Turnover */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
           <div className="rounded-2xl p-5" style={{ background: 'var(--card)', border: '1px solid rgba(16,185,129,0.15)' }}>
-            <div className="flex items-center gap-2 mb-4">
-              <Award size={15} style={{ color: '#10b981' }} />
-              <h2 className="text-sm font-bold text-foreground">Top Items Sold</h2>
+            <div className="flex items-center justify-between gap-2 mb-4">
+              <div className="flex items-center gap-2 min-w-0">
+                <Award size={15} style={{ color: '#10b981' }} />
+                <h2 className="text-sm font-bold text-foreground">Top Items Sold</h2>
+              </div>
+              {showSeeAll ? (
+                <button
+                  type="button"
+                  onClick={() => void openSoldItems()}
+                  className="text-[11px] font-semibold text-emerald-400 hover:text-emerald-300 whitespace-nowrap"
+                >
+                  See all · {soldItemCount}
+                </button>
+              ) : null}
             </div>
             <div className="space-y-2.5">
               {topItems.length === 0 ? (
                 <p className="py-8 text-center text-sm text-muted-foreground">No items in this date range.</p>
               ) : null}
-              {topItems.slice(0, 6).map((item, i) => {
-                const maxQty = topItems[0]?.qty || 1;
-                const pct = (item.qty / maxQty) * 100;
-                const catColor = CATEGORY_COLORS[item.category] ?? '#64748b';
-                return (
-                  <div key={`top-item-${i}-${item.category}-${item.name}`} className="flex items-center gap-3">
-                    <span className="text-xs font-bold text-muted-foreground w-4 text-right">{i + 1}</span>
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center justify-between mb-1">
-                        <span className="text-xs font-medium text-foreground truncate pr-2">{item.name}</span>
-                        <div className="flex items-center gap-2 flex-shrink-0">
-                          <span
-                            className="text-[10px] px-1.5 py-0.5 rounded-md font-medium"
-                            style={{ background: `${catColor}15`, color: catColor }}
-                          >
-                            {item.category}
-                          </span>
-                          <span className="text-xs font-semibold text-foreground">{item.qty}</span>
-                        </div>
-                      </div>
-                      <div className="h-1.5 rounded-full bg-muted/30 overflow-hidden">
-                        <div className="h-full rounded-full transition-all duration-500" style={{ width: `${pct}%`, background: catColor }} />
-                      </div>
-                    </div>
-                    <span className="text-xs text-muted-foreground w-16 text-right">{money(item.revenue)}</span>
-                  </div>
-                );
-              })}
+              {previewItems.map((item, i) => (
+                <TopSoldItemRow
+                  key={`top-item-${i}-${item.category}-${item.name}`}
+                  item={item}
+                  rank={i + 1}
+                  maxQty={previewMaxQty}
+                />
+              ))}
             </div>
           </div>
 
@@ -1659,6 +1808,177 @@ export default function AnalyticsPage() {
           ) : null}
         </div>
       </div>
+
+      {itemsModalOpen ? (
+        <div
+          className="fixed inset-0 z-[80] flex items-center justify-center p-3 sm:p-6"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="sold-items-title"
+        >
+          <button
+            type="button"
+            className="absolute inset-0 bg-black/70"
+            aria-label="Close sold items"
+            onClick={() => {
+              setItemsModalOpen(false);
+              setItemSearch('');
+              setItemCategoryFilter('all');
+            }}
+          />
+          <div className="relative w-full max-w-6xl h-[92vh] flex flex-col rounded-2xl border border-emerald-500/20 bg-card shadow-2xl overflow-hidden">
+            <div className="flex flex-col gap-3 p-5 sm:p-6 pb-4 border-b border-border/50">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h2 id="sold-items-title" className="text-lg font-bold text-foreground">
+                    Items sold {soldRangeLabel}
+                  </h2>
+                  <p className="text-sm text-muted-foreground mt-0.5">
+                    {soldItemsData?.itemCount ?? soldItemCount} item{(soldItemsData?.itemCount ?? soldItemCount) === 1 ? '' : 's'}
+                    {itemSearch.trim() || itemCategoryFilter !== 'all'
+                      ? ` · showing ${filteredSoldItems.length}`
+                      : ''}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setItemsModalOpen(false);
+                    setItemSearch('');
+                    setItemCategoryFilter('all');
+                  }}
+                  className="p-2 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted/40"
+                  aria-label="Close"
+                >
+                  <X size={20} />
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs sm:text-sm">
+                <span className="text-muted-foreground">
+                  Food <span className="font-semibold text-foreground">{soldItemsData?.foodQty ?? '—'}</span>
+                  {' '}
+                  <span className="font-semibold text-foreground">{money(Number(soldItemsData?.foodSales) || 0)}</span>
+                </span>
+                <span className="text-muted-foreground">
+                  Drink <span className="font-semibold text-foreground">{soldItemsData?.drinkQty ?? '—'}</span>
+                  {' '}
+                  <span className="font-semibold text-foreground">{money(Number(soldItemsData?.drinkSales) || 0)}</span>
+                </span>
+                <span className="text-muted-foreground">
+                  Free <span className="font-semibold text-emerald-400">{soldItemsData?.freeQty ?? 0}</span>
+                </span>
+                <span className="text-muted-foreground">
+                  Total qty <span className="font-semibold text-foreground">{soldItemsData?.totalQty ?? '—'}</span>
+                </span>
+              </div>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <div className="relative flex-1">
+                  <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" />
+                  <input
+                    ref={itemSearchRef}
+                    type="search"
+                    value={itemSearch}
+                    onChange={(e) => setItemSearch(e.target.value)}
+                    placeholder="Search by name, size, category, or FREE…"
+                    className="w-full h-11 pl-10 pr-10 rounded-xl border border-border bg-muted/20 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-emerald-500/50 focus:ring-1 focus:ring-emerald-500/30"
+                  />
+                  {itemSearch ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setItemSearch('');
+                        itemSearchRef.current?.focus();
+                      }}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-md text-muted-foreground hover:text-foreground"
+                      aria-label="Clear search"
+                    >
+                      <X size={14} />
+                    </button>
+                  ) : null}
+                </div>
+                <div className="flex items-center gap-1 p-1 rounded-xl border border-border bg-muted/20 self-start">
+                  {([
+                    { id: 'all' as const, label: 'All' },
+                    { id: 'Food' as const, label: 'Food' },
+                    { id: 'Drink' as const, label: 'Drink' },
+                  ]).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setItemCategoryFilter(opt.id)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
+                        itemCategoryFilter === opt.id
+                          ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
+                          : 'text-muted-foreground hover:text-foreground'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+            <div className="flex-1 overflow-auto">
+              {soldItemsLoading ? (
+                <p className="py-16 text-center text-sm text-muted-foreground">Loading sold items…</p>
+              ) : soldItemsError ? (
+                <p className="py-16 text-center text-sm text-rose-400">{soldItemsError}</p>
+              ) : filteredSoldItems.length === 0 ? (
+                <p className="py-16 text-center text-sm text-muted-foreground">
+                  {soldItemsRows.length === 0 ? 'No items in this date range.' : 'No items match that filter.'}
+                </p>
+              ) : (
+                <table className="w-full text-sm">
+                  <thead className="sticky top-0 bg-card z-10">
+                    <tr className="text-[11px] uppercase tracking-wide text-muted-foreground border-b border-border/60">
+                      <th className="text-right font-semibold py-3 pl-5 sm:pl-6 pr-3 w-12">#</th>
+                      <th className="text-left font-semibold py-3 px-3">Item</th>
+                      <th className="text-left font-semibold py-3 px-3 w-28">Size</th>
+                      <th className="text-left font-semibold py-3 px-3 w-28">Category</th>
+                      <th className="text-right font-semibold py-3 px-3 w-20">Qty</th>
+                      <th className="text-right font-semibold py-3 px-3 w-24">FREE</th>
+                      <th className="text-right font-semibold py-3 pr-5 sm:pr-6 pl-3 w-28">Revenue</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredSoldItems.map(({ item, rank }) => {
+                      const label = categoryLabel(item.category);
+                      const catColor = CATEGORY_COLORS[item.category] ?? CATEGORY_COLORS[label] ?? '#64748b';
+                      return (
+                        <tr
+                          key={`all-item-${rank}-${item.menuItemId ?? item.name}-${item.size ?? ''}-${item.category}`}
+                          className="border-b border-border/30 hover:bg-muted/15"
+                        >
+                          <td className="py-3 pl-5 sm:pl-6 pr-3 text-right text-muted-foreground font-semibold">{rank}</td>
+                          <td className="py-3 px-3 font-medium text-foreground">{item.name}</td>
+                          <td className="py-3 px-3 text-muted-foreground">{item.size || '—'}</td>
+                          <td className="py-3 px-3">
+                            <span
+                              className="text-[11px] px-1.5 py-0.5 rounded-md font-medium"
+                              style={{ background: `${catColor}15`, color: catColor }}
+                            >
+                              {label}
+                            </span>
+                          </td>
+                          <td className="py-3 px-3 text-right font-semibold text-foreground">{item.qty}</td>
+                          <td className="py-3 px-3 text-right">
+                            {item.freeQty ? (
+                              <span className="text-emerald-400 font-medium">FREE {item.freeQty}</span>
+                            ) : (
+                              <span className="text-muted-foreground">—</span>
+                            )}
+                          </td>
+                          <td className="py-3 pr-5 sm:pr-6 pl-3 text-right text-muted-foreground">{money(item.revenue)}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

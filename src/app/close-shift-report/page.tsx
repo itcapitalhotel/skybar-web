@@ -30,6 +30,11 @@ const METHOD_ICONS: Record<string, React.ReactNode> = {
 
 function methodTone(method: string): string {
   if (isEntMethod(method)) return 'ENT';
+  const m = method.toLowerCase();
+  if (m.includes('qr')) return 'QR';
+  if (m.includes('cash')) return 'Cash';
+  if (m.includes('card')) return 'Card';
+  if (m.includes('room')) return 'Room';
   if (METHOD_COLORS[method]) return method;
   return method;
 }
@@ -333,9 +338,16 @@ export default function CloseShiftReportPage() {
                     <td className="py-2 px-3 font-medium text-foreground">{visibleTableLabel(txn.tableLabel) || '—'}</td>
                     <td className="py-2 px-3 text-muted-foreground">{txn.staff}</td>
                     <td className="py-2 px-3">
-                      <span className={`flex items-center gap-1 px-1.5 py-0.5 rounded-full border text-[10px] font-medium w-fit ${METHOD_COLORS[methodTone(txn.method)] ?? METHOD_COLORS.ENT}`}>
-                        {METHOD_ICONS[methodTone(txn.method)] ?? METHOD_ICONS.ENT}
-                        {txn.method}
+                      <span className="flex items-center gap-1 flex-wrap">
+                        <span className={`flex items-center gap-1 px-1.5 py-0.5 rounded-full border text-[10px] font-medium w-fit ${METHOD_COLORS[methodTone(txn.method)] ?? METHOD_COLORS.ENT}`}>
+                          {METHOD_ICONS[methodTone(txn.method)] ?? METHOD_ICONS.ENT}
+                          {txn.method}
+                        </span>
+                        {String(txn.type ?? '').toLowerCase() === 'deposit' ? (
+                          <span className="px-1.5 py-0.5 rounded-full border border-amber-500/30 bg-amber-500/15 text-[10px] font-medium text-amber-400">
+                            Deposit
+                          </span>
+                        ) : null}
                       </span>
                     </td>
                     <td className="py-2 px-3 text-muted-foreground">{txn.time}</td>

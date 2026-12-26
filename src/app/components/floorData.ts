@@ -1,3 +1,5 @@
+import { billedLineTotal } from '@/lib/orderFree';
+
 export type TableStatus = 'available' | 'occupied' | 'reserved' | 'bill';
 export type TableShape = 'circle' | 'rect' | 'cabana' | 'stool';
 export type OrderItemStatus = 'Queued' | 'In Prep' | 'Ready' | 'Served' | 'Voided';
@@ -24,6 +26,10 @@ export interface TableData {
   parentTableId?: string | null;
   splitIndex?: number | null;
   splitGroupId?: string | null;
+  bookingId?: string;
+  guestName?: string;
+  depositAmount?: number;
+  depositMethod?: 'cash' | 'card' | 'qr' | string;
 }
 
 export const MIN_TABLE_SCALE = 0.6;
@@ -112,6 +118,9 @@ export interface OrderItem {
   status: OrderItemStatus;
   notes?: string;
   size?: string;
+  categoryType?: 'food' | 'drink';
+  discountPercent?: number;
+  free?: boolean;
 }
 
 export function formatTimer(minutes: number): string {
@@ -123,5 +132,5 @@ export function formatTimer(minutes: number): string {
 }
 
 export function calcOrderTotal(items: OrderItem[]): number {
-  return items.reduce((acc, i) => (i.status !== 'Voided' ? acc + i.unitPrice * i.qty : acc), 0);
+  return items.reduce((acc, i) => acc + billedLineTotal(i), 0);
 }
