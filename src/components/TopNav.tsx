@@ -6,8 +6,10 @@ import { usePathname, useRouter } from 'next/navigation';
 import AppLogo from '@/components/ui/AppLogo';
 import { ThemeToggle } from '@/components/ThemeProvider';
 import { clearAuthToken } from '@/lib/api/config';
+import { resetAuthSession } from '@/hooks/useAuthUser';
 import { useAuthRole, useAuthUser } from '@/hooks/useAuthUser';
 import { NAV_TABS } from '@/lib/navRoles';
+import { hasAccess } from '@/lib/accessRules';
 import type { UserRole } from '@/lib/api/types';
 import {
   ChevronDown,
@@ -49,7 +51,7 @@ export default function TopNav({ onLockTerminal }: TopNavProps) {
   const currentRole = useAuthRole();
   const authUser = useAuthUser();
 
-  const visibleTabs = NAV_TABS.filter((tab) => tab.roles.includes(currentRole));
+  const visibleTabs = NAV_TABS.filter((tab) => hasAccess(currentRole, tab.ruleId));
 
   useLayoutEffect(() => {
     const update = () => {
@@ -111,6 +113,7 @@ export default function TopNav({ onLockTerminal }: TopNavProps) {
     } catch {
       /* proceed even if API logout fails */
     }
+    resetAuthSession();
     clearAuthToken();
     router.replace('/login');
   };

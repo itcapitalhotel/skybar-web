@@ -9,6 +9,7 @@ export type FreeLineLike = {
   status?: string | null;
   qty?: number | null;
   unitPrice?: number | null;
+  freeQty?: number | null;
 };
 
 export function isFreeLine(item: FreeLineLike | null | undefined): boolean {
@@ -19,13 +20,51 @@ export function isFreeLine(item: FreeLineLike | null | undefined): boolean {
   return Number(item.discountPercent) >= 100;
 }
 
+export function clampFreeQty(qty: number, freeQty: number): number {
+  const q = Math.max(1, Math.floor(Number(qty) || 1));
+  const f = Math.floor(Number(freeQty) || 0);
+  if (f <= 0) return 0;
+  return Math.min(q, f);
+}
+
+/** POST /orders/{tableId}/items — partial FREE uses freeQty; whole line uses free:true. */
+export function addItemFreePayload(
+  qty: number,
+  opts: { free?: boolean; freeQty?: number | null },
+): { free?: boolean; freeQty?: number } {
+  const q = Math.max(1, Math.floor(Number(qty) || 1));
+  const hasFreeQty = opts.freeQty != null && Number.isFinite(Number(opts.freeQty));
+  const fq = hasFreeQty
+    ? clampFreeQty(q, Number(opts.freeQty))
+    : opts.free
+      ? q
+      : 0;
+  if (fq <= 0) return {};
+  if (fq >= q) return { free: true };
+  return { freeQty: fq };
+}
+
+/** Complimentary units on a check line. Split FREE rows use qty; mixed rows use freeQty. */
+export function lineFreeQty(item: FreeLineLike | null | undefined): number {
+  if (!item || item.status === 'Voided') return 0;
+  const qty = Number(item.qty);
+  const q = Number.isFinite(qty) && qty > 0 ? qty : 0;
+  const explicit = Number(item.freeQty);
+  if (Number.isFinite(explicit) && explicit > 0) {
+    return q > 0 ? Math.min(q, explicit) : explicit;
+  }
+  if (isFreeLine(item)) return q;
+  return 0;
+}
+
 export function billedLineTotal(item: FreeLineLike | null | undefined): number {
-  if (!item || item.status === 'Voided' || isFreeLine(item)) return 0;
+  if (!item || item.status === 'Voided') return 0;
   const qty = Number(item.qty);
   const price = Number(item.unitPrice);
   const q = Number.isFinite(qty) ? qty : 0;
   const p = Number.isFinite(price) ? price : 0;
-  return Math.round(q * p * 100) / 100;
+  const paidQty = Math.max(0, q - lineFreeQty(item));
+  return Math.round(paidQty * p * 100) / 100;
 }
 
 export function parseFreeFields(raw: Record<string, unknown>): {

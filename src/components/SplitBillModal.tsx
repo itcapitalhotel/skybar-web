@@ -5,7 +5,9 @@ import { X, Users, SplitSquareHorizontal, Check, Minus, Plus, Printer, ArrowLeft
 import { toast } from 'sonner';
 import { ordersApi, paymentsApi, receiptsApi, tablesApi, zonesApi } from '@/lib/api/client';
 import { getAuthUser } from '@/lib/api/config';
-import type { EntType, PaymentMethod, PaymentTender, PrintSplitReceiptLine, SplitPaymentLine, SplitTableShare, TableData, ZoneData } from '@/lib/api/types';
+import { useAuthRole } from '@/hooks/useAuthUser';
+import { hasAccess } from '@/lib/accessRules';
+import type { EntType, MenuCourse, PaymentMethod, PaymentTender, PrintSplitReceiptLine, SplitPaymentLine, SplitTableShare, TableData, ZoneData } from '@/lib/api/types';
 import EntTypePicker from '@/components/EntTypePicker';
 import { FALLBACK_ENT_TYPES, normalizeEntTypes } from '@/lib/entPayment';
 import { findZone } from '@/lib/zoneResolve';
@@ -18,7 +20,7 @@ import {
   partitionItemsEvenly,
   type ExplodedSplitUnit,
 } from '@/lib/splitBillHelpers';
-import { venueGrossMultiplier } from '@/lib/venueRates';
+import { DEFAULT_VENUE_RATES, loadVenueRates, venueGrossMultiplier, type VenueRates } from '@/lib/venueRates';
 import { humanTableName } from '@/lib/tableLabels';
 import { visibleTableLabel } from '@/lib/tableName';
 
@@ -30,6 +32,7 @@ interface OrderItem {
   menuItemId?: string;
   size?: string;
   notes?: string;
+  course?: MenuCourse | 'none' | null;
 }
 
 interface SplitBillModalProps {
@@ -89,9 +92,10 @@ function assignUnitsToGuests(
   units: ExplodedSplitUnit[],
   guestCount: number,
   targets: number[] | null,
+  rates: VenueRates = DEFAULT_VENUE_RATES,
 ): Map<string, number> {
   const value = Array.from({ length: guestCount }, () => 0);
-  const room = targets ? targets.map((amount) => Math.max(0, amount / venueGrossMultiplier())) : null;
+  const room = targets ? targets.map((amount) => Math.max(0, amount / venueGrossMultiplier(rates))) : null;
   const assignment = new Map<string, number>();
   const sorted = [...units].sort((a, b) => b.price - a.price);
   for (const unit of sorted) {
@@ -246,6 +250,10 @@ export default function SplitBillModal({
   zones: zonesProp,
   onItemsMoved,
 }: SplitBillModalProps) {
+  const role = useAuthRole();
+  const canPay = hasAccess(role, 'pos.pay');
+  const canPrintBill = hasAccess(role, 'pos.print_bill');
+  const canEnt = hasAccess(role, 'pos.ent');
   const [mode, setMode] = useState<SplitMode>('equal');
   const [splitCount, setSplitCount] = useState(2);
   const [assignments, setAssignments] = useState<Record<string, number>>({});
@@ -267,6 +275,7 @@ export default function SplitBillModal({
   const [moveZoneId, setMoveZoneId] = useState<string | null>(null);
   const [floorTables, setFloorTables] = useState<TableData[]>(tablesProp ?? []);
   const [floorZones, setFloorZones] = useState<ZoneData[]>(zonesProp ?? []);
+  const [venueRates, setVenueRates] = useState<VenueRates>(DEFAULT_VENUE_RATES);
 
   const displayTable = humanTableName(tableLabel) ?? tableLabel?.trim() ?? 'Table';
   const rootLabel = displayTable.replace(/\/\d+$/, '');
@@ -314,6 +323,10 @@ export default function SplitBillModal({
   useEffect(() => {
     if (zonesProp && zonesProp.length > 0) setFloorZones(zonesProp);
   }, [zonesProp]);
+
+  useEffect(() => {
+    void loadVenueRates().then(setVenueRates);
+  }, []);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -549,6 +562,7 @@ export default function SplitBillModal({
               unitPrice: item.price,
               size: item.size,
               notes: item.notes,
+              ...(item.course && item.course !== 'none' ? { course: item.course } : {}),
             },
           ],
         });
@@ -795,7 +809,7 @@ export default function SplitBillModal({
       let guestItemIds: Map<number, string[]>;
       try {
         const targets = mode === 'amount' ? paying.map((row) => row.amount) : null;
-        const guestOfUnit = assignUnitsToGuests(splitUnits, paying.length, targets);
+        const guestOfUnit = assignUnitsToGuests(splitUnits, paying.length, targets, venueRates);
         guestItemIds = await materializeUnits(splitUnits, staffId, (unit) => guestOfUnit.get(unit.key));
       } catch (err) {
         toast.error(err instanceof Error ? err.message : 'Could not split item quantities');
@@ -859,7 +873,7 @@ export default function SplitBillModal({
         qtyMaps[idx][unit.sourceId] = (qtyMaps[idx][unit.sourceId] ?? 0) + 1;
       }
     } else {
-      const guestOf = assignUnitsToGuests(splitUnits, splitCount, null);
+      const guestOf = assignUnitsToGuests(splitUnits, splitCount, null, venueRates);
       for (const unit of splitUnits) {
         const guest = guestOf.get(unit.key) ?? 1;
         const idx = Math.min(splitCount, Math.max(1, guest)) - 1;
@@ -984,7 +998,7 @@ export default function SplitBillModal({
           .map((a, i) => ({ amount: Math.round(a * 100) / 100, guestIndex: i }))
           .filter(x => x.amount > 0);
         const dues = applyDepositAcrossShares(active.map((x) => x.amount), depositAmount);
-        const itemGroups = partitionItemsByAmounts(lineItems, active.map(x => x.amount));
+        const itemGroups = partitionItemsByAmounts(lineItems, active.map(x => x.amount), venueRates);
         splits = active.map((row, idx) => withCardFields({
           guestLabel: `Guest ${row.guestIndex + 1}`,
           itemIds: itemGroups[idx] ?? [],
@@ -1048,7 +1062,7 @@ export default function SplitBillModal({
 
         await paymentsApi.split({
           tableId,
-          guestCount: Math.max(1, guestCount),
+          guestCount: Math.max(0, guestCount),
           splits,
           staffId,
           cashierId: staffId,
@@ -1087,7 +1101,7 @@ export default function SplitBillModal({
 
       await paymentsApi.split({
         tableId,
-        guestCount: Math.max(1, guestCount),
+        guestCount: Math.max(0, guestCount),
         splits,
         staffId,
         cashierId: staffId,
@@ -1141,7 +1155,7 @@ export default function SplitBillModal({
     return (
       <div className="space-y-2">
         <div className="grid grid-cols-5 gap-1.5">
-          {PAYMENT_METHODS.map((m) => {
+          {PAYMENT_METHODS.filter((m) => canEnt || m.id !== 'ent').map((m) => {
             const on = methods.includes(m.id);
             return (
               <button
@@ -1624,6 +1638,7 @@ export default function SplitBillModal({
             </>
           ) : mode === 'amount' ? (
             <>
+          {canPrintBill ? (
           <button
             type="button"
             onClick={() => void handlePrintBillCheck()}
@@ -1633,6 +1648,8 @@ export default function SplitBillModal({
             <Printer size={16} />
             {printingCheck ? 'Printing…' : 'Print Bill Check'}
           </button>
+          ) : null}
+          {canPay ? (
           <button
             type="button"
             onClick={() => void handleConfirm()}
@@ -1642,6 +1659,7 @@ export default function SplitBillModal({
             <Check size={16} />
             {processing ? 'Processing…' : 'Confirm Split & Pay'}
           </button>
+          ) : null}
           <p className="text-[10px] text-muted-foreground text-center leading-relaxed">
             Print unpaid checks for guests first, then collect payment when ready.
           </p>

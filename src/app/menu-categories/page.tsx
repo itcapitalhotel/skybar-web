@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { menuCategoryApi } from '@/lib/api/client';
 import { useAuthRole } from '@/hooks/useAuthUser';
+import { hasAccess } from '@/lib/accessRules';
 import type { MenuCategory, CreateMenuCategoryRequest, MenuCategoryType } from '@/lib/api/types';
 import {
   MENU_CATEGORY_TYPE_OPTIONS,
@@ -38,7 +39,9 @@ const EMPTY_FORM: CategoryFormData = {
 };
 
 export default function MenuCategoriesPage() {
-  const canDelete = useAuthRole() === 'Admin';
+  const catRole = useAuthRole();
+  const canDelete = hasAccess(catRole, 'catalog.delete');
+  const canManage = hasAccess(catRole, 'catalog.manage');
   const [lockOpen, setLockOpen] = useState(false);
   const [categories, setCategories] = useState<MenuCategory[]>([]);
   const [loading, setLoading] = useState(true);
@@ -210,6 +213,7 @@ export default function MenuCategoriesPage() {
               <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
               Refresh
             </button>
+            {canManage ? (
             <button
               onClick={openCreate}
               className="flex items-center gap-1.5 px-3 md:px-4 py-2 rounded-xl text-xs md:text-sm font-semibold transition-all"
@@ -218,6 +222,7 @@ export default function MenuCategoriesPage() {
               <Plus size={14} />
               Add Category
             </button>
+            ) : null}
           </div>
         </div>
 
@@ -298,6 +303,7 @@ export default function MenuCategoriesPage() {
                 )}
 
                 <div className="flex items-center gap-1.5 pt-2 border-t border-border">
+                  {canManage ? (
                   <button
                     onClick={() => void toggleActive(cat)}
                     className="flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-all"
@@ -305,12 +311,15 @@ export default function MenuCategoriesPage() {
                     {cat.isActive === false ? <EyeOff size={12} /> : <Eye size={12} />}
                     {cat.isActive === false ? 'Activate' : 'Deactivate'}
                   </button>
+                  ) : null}
+                  {canManage ? (
                   <button
                     onClick={() => openEdit(cat)}
                     className="flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-all"
                   >
                     <Edit2 size={12} /> Edit
                   </button>
+                  ) : null}
                   {canDelete && (deleteConfirm === cat.id ? (
                     <div className="flex items-center gap-1 ml-auto">
                       <button

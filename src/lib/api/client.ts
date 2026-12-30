@@ -1,10 +1,13 @@
 import { clearAuthToken, getApiBaseUrl } from './config';
 import { compareMenuItemId, khmerNameOf, mapMenuItems, normalizeZone, normalizeZoneList } from './mappers';
+import { normalizeMenuItemSet, unwrapMenuItems } from '@/lib/menuSet';
 import { normalizeCategoryType } from '@/lib/menuCategory';
 import { normalizeOrderDetailResponse } from './paymentDetailMapper';
 import { parseFreeFields } from '@/lib/orderFree';
+import { parseMenuCourse } from '@/lib/menuCourse';
 import type {
   LoginRequest, LoginResponse, ManagerPinVerifyRequest, ManagerPinVerifyResponse,
+  OrderSetItem,
   StaffUser, CreateUserRequest, UpdateUserRequest,
   ZoneData, ZoneLayoutShape, ZonePrinter, CreateZonePrinterRequest, UpdateZonePrinterRequest,
   CreateZoneKitchenPrinterRequest,
@@ -32,9 +35,10 @@ import type {
   PrintItemSummaryRequest, PrintItemSummaryResponse,
   AnalyticsSummary, AnalyticsQueryParams, AnalyticsSoldItemsResponse, AnalyticsTransaction, AnalyticsTransactionDetail,
   AnalyticsRevenueSeriesPoint, AnalyticsZoneRevenue,
-  AuditLog, AuditLogQuery,
+  AuditLog, AuditLogPage, AuditLogQuery,
   OrderDetailsResponse,
   SetPinRequest, PinVerifyResponse,
+  AccessRulesPayload,
   StaffShift, CreateShiftRequest, StaffAvailability, KdsAssignment,
 } from './types';
 
@@ -64,8 +68,7 @@ function buildUrl(path: string, params?: Record<string, string | number | boolea
  * Tables, orders, bookings, payments, shifts, and the live floor stay uncached.
  */
 const GET_CACHE_RULES: { prefix: string; ttl: number }[] = [
-  { prefix: '/auth/me', ttl: 60_000 },
-  { prefix: '/zones', ttl: 60_000 },
+  { prefix: '/zones', ttl: 2_000 },
   { prefix: '/menu', ttl: 120_000 },
   { prefix: '/config', ttl: 60_000 },
   { prefix: '/order-types', ttl: 120_000 },
@@ -178,8 +181,7 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
         } catch { /* keep a generic message */ }
         const errorMessage = safeApiMessage(res.status, parsedMessage, 'Request failed');
 
-        const lostSession = !publicCall
-          && (res.status === 401 || parsedMessage === 'Authentication required');
+        const lostSession = !publicCall && res.status === 401;
         if (lostSession && typeof window !== 'undefined') {
           responseCache.clear();
           clearAuthToken();
@@ -192,7 +194,13 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
       }
 
     if (res.status === 204) return undefined as unknown as T;
-    return res.json() as Promise<T>;
+    const text = await res.text();
+    if (!text.trim()) return undefined as unknown as T;
+    try {
+      return JSON.parse(text) as T;
+    } catch {
+      return undefined as unknown as T;
+    }
   });
 
   // Attach a handler on this promise itself. A failure that the caller already
@@ -216,6 +224,11 @@ const post = <T>(path: string, body?: unknown) => request<T>(path, { method: 'PO
 const put = <T>(path: string, body?: unknown) => request<T>(path, { method: 'PUT', body });
 const patch = <T>(path: string, body?: unknown) => request<T>(path, { method: 'PATCH', body });
 const del = <T>(path: string) => request<T>(path, { method: 'DELETE' });
+
+export function clearResponseCache(): void {
+  responseCache.clear();
+  inflightGets.clear();
+}
 
 // ─── Auth ─────────────────────────────────────────────────────────────────────
 export const authApi = {
@@ -258,25 +271,36 @@ export const staffApi = {
 };
 
 // ─── Zones ────────────────────────────────────────────────────────────────────
+async function zoneFromList(id: string): Promise<ZoneData> {
+  const list = await zonesApi.list();
+  const zone = list.find((z) => z.id === id);
+  if (!zone) throw new Error('Zone not found');
+  return zone;
+}
+
 export const zonesApi = {
   list: async () => normalizeZoneList(await get<unknown>('/zones')),
-  get: async (id: string) => {
-    const zone = normalizeZone(await get<unknown>(`/zones/${id}`));
-    if (!zone) throw new Error('Zone not found');
-    return zone;
-  },
+  /** There is no GET /zones/{id}. Read the list and find by id. */
+  get: (id: string) => zoneFromList(id),
   create: async (data: CreateZoneRequest) => {
-    const created = normalizeZone(await post<unknown>('/zones', data));
+    const payload: CreateZoneRequest = {
+      label: data.label.trim(),
+      description: data.description.trim() || data.label.trim(),
+      color: data.color.trim() || '#3B82F6',
+      canvasWidth: Number(data.canvasWidth) || 1200,
+      canvasHeight: Number(data.canvasHeight) || 800,
+    };
+    const created = normalizeZone(await post<unknown>('/zones', payload));
     if (created) return created;
     const list = await zonesApi.list();
-    const match = list.find((z) => z.label === data.label);
+    const match = list.find((z) => z.label === payload.label);
     if (match) return match;
     throw new Error('Zone was created but could not be read back');
   },
   update: async (id: string, data: UpdateZoneRequest) => {
     const updated = normalizeZone(await put<unknown>(`/zones/${id}`, data));
     if (updated) return updated;
-    return zonesApi.get(id);
+    return zoneFromList(id);
   },
   updateLayout: async (id: string, objects: ZoneLayoutShape[]) => {
     const body = objects.slice(0, 250).map((shape) => {
@@ -298,16 +322,23 @@ export const zonesApi = {
     });
     const updated = normalizeZone(await put<unknown>(`/zones/${id}/layout`, { objects: body }));
     if (updated) return updated;
-    return zonesApi.get(id);
+    return zoneFromList(id);
   },
   delete: (id: string) => del<void>(`/zones/${id}`),
   toggle: async (id: string) => {
-    const updated = normalizeZone(await patch<unknown>(`/zones/${id}/toggle`));
-    if (updated) return updated;
-    return zonesApi.get(id);
+    await patch<unknown>(`/zones/${id}/toggle`);
+    return zoneFromList(id);
   },
   /** @deprecated use toggle */
   toggleActive: (id: string) => zonesApi.toggle(id),
+  updateReportPrinter: async (
+    zoneId: string,
+    data: { name?: string; printerIp?: string; printerPort?: number },
+  ) => {
+    const updated = normalizeZone(await put<unknown>(`/zones/${zoneId}/report-printer`, data));
+    if (updated) return updated;
+    return zoneFromList(zoneId);
+  },
   getPrinters: (zoneId: string) => get<ZonePrinter[]>(`/zones/${zoneId}/printers`),
   addPrinter: (zoneId: string, data: CreateZonePrinterRequest) =>
     post<ZonePrinter>(`/zones/${zoneId}/printers`, data),
@@ -400,7 +431,45 @@ function mapOrderLine(row: unknown): OrderItem {
     discountAmount: freeFields.discountAmount,
     discountPercent: freeFields.discountPercent,
     free: freeFields.free,
+    freeQty: (() => {
+      const n = Number(raw.freeQty ?? raw.free_qty ?? raw.complimentaryQty ?? raw.complimentary_qty);
+      return Number.isFinite(n) && n > 0 ? n : undefined;
+    })(),
+    setItems: parseOrderSetItems(raw.setItems ?? raw.set_items),
+    isSet: raw.isSet === true || raw.is_set === true,
+    course: parseMenuCourse(raw.course),
   };
+}
+
+function parseOrderSetItems(raw: unknown): OrderSetItem[] | null {
+  if (raw == null) return null;
+  if (!Array.isArray(raw)) return null;
+  const items: OrderSetItem[] = [];
+  for (const row of raw) {
+    const rec = row && typeof row === 'object' ? (row as Record<string, unknown>) : null;
+    if (!rec) continue;
+    const menuItemId = String(rec.menuItemId ?? rec.menu_item_id ?? '').trim();
+    if (!menuItemId) continue;
+    const qty = Number(rec.qty ?? 1);
+    const categoryTypeRaw = String(rec.categoryType ?? rec.category_type ?? '').trim().toLowerCase();
+    const groupNo = Number(rec.groupNo ?? rec.group_no);
+    items.push({
+      menuItemId,
+      name: rec.name != null ? String(rec.name) : undefined,
+      khmerName: rec.khmerName != null || rec.khmer_name != null
+        ? String(rec.khmerName ?? rec.khmer_name).trim() || undefined
+        : undefined,
+      categoryId: rec.categoryId != null || rec.category_id != null
+        ? String(rec.categoryId ?? rec.category_id)
+        : undefined,
+      categoryType: categoryTypeRaw === 'food' || categoryTypeRaw === 'drink' ? categoryTypeRaw : undefined,
+      size: rec.size != null && String(rec.size).trim() ? String(rec.size) : undefined,
+      qty: Number.isFinite(qty) && qty > 0 ? qty : 1,
+      groupNo: Number.isFinite(groupNo) ? groupNo : undefined,
+      course: parseMenuCourse(rec.course),
+    });
+  }
+  return items.length ? items : [];
 }
 
 // ─── Orders ───────────────────────────────────────────────────────────────────
@@ -417,7 +486,10 @@ export const ordersApi = {
     return {
       tableId: String(raw.tableId ?? tableId),
       orderId: raw.orderId != null ? String(raw.orderId) : raw.order_id != null ? String(raw.order_id) : undefined,
-      guestCount: Number(raw.guestCount ?? raw.guest_count) || undefined,
+      guestCount: (() => {
+        const n = Number(raw.guestCount ?? raw.guest_count);
+        return Number.isFinite(n) ? n : undefined;
+      })(),
       orderTypeId: raw.orderTypeId != null ? String(raw.orderTypeId) : raw.order_type_id != null ? String(raw.order_type_id) : undefined,
       orderTypeName: raw.orderTypeName != null ? String(raw.orderTypeName) : raw.order_type_name != null ? String(raw.order_type_name) : undefined,
       note: (() => {
@@ -636,20 +708,20 @@ function withKhmerName<T extends ApiMenuItem>(item: T): T {
 
 export const menuApi = {
   list: async (categoryId?: string) => {
-    const items = await get<ApiMenuItem[]>('/menu', categoryId ? { categoryId } : undefined);
-    return [...items].map(withKhmerName).sort((a, b) => compareMenuItemId(a.id, b.id));
+    const items = unwrapMenuItems(await get<unknown>('/menu', categoryId ? { categoryId } : undefined));
+    return items.map(withKhmerName).map(normalizeMenuItemSet).sort((a, b) => compareMenuItemId(a.id, b.id));
   },
   categories: () => menuCategoryApi.list(),
   items: async (categoryId?: string): Promise<MenuItem[]> => {
-    const items = await get<ApiMenuItem[]>('/menu', categoryId ? { categoryId } : undefined);
-    const mapped = mapMenuItems(items);
+    const items = unwrapMenuItems(await get<unknown>('/menu', categoryId ? { categoryId } : undefined));
+    const mapped = mapMenuItems(items.map(normalizeMenuItemSet));
     if (!categoryId) return mapped;
     return mapped.filter(
       (i) => i.categoryId === categoryId || i.category === categoryId,
     );
   },
-  create: async (data: Partial<ApiMenuItem>) => withKhmerName(await post<ApiMenuItem>('/menu', data)),
-  update: async (id: string, data: Partial<ApiMenuItem>) => withKhmerName(await put<ApiMenuItem>(`/menu/${id}`, data)),
+  create: async (data: Partial<ApiMenuItem>) => normalizeMenuItemSet(withKhmerName(await post<ApiMenuItem>('/menu', data))),
+  update: async (id: string, data: Partial<ApiMenuItem>) => normalizeMenuItemSet(withKhmerName(await put<ApiMenuItem>(`/menu/${id}`, data))),
   delete: (id: string) => del<{ message: string }>(`/menu/${id}`),
   setAvailability: (id: string, available: boolean) =>
     patch<{ id: string; available: boolean }>(`/menu/${id}/availability`, { available }),
@@ -732,6 +804,12 @@ export const configApi = {
     post<PrinterTestResponse>('/config/printer/test', { printerIp, printerPort: Number(printerPort) }),
 };
 
+export const accessRulesApi = {
+  get: () => get<AccessRulesPayload>('/access-rules'),
+  save: (data: { assignments: AccessRulesPayload['assignments'] }) =>
+    put<AccessRulesPayload>('/access-rules', data),
+};
+
 // ─── Analytics ────────────────────────────────────────────────────────────────
 const analyticsParams = (params?: AnalyticsQueryParams) =>
   params as Record<string, string | number | boolean | undefined>;
@@ -778,12 +856,71 @@ export const analyticsApi = {
   },
 };
 
+function normalizeAuditLog(raw: unknown): AuditLog {
+  const row = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const voidRaw = row.voidItem ?? row.void_item;
+  const voidRec = voidRaw && typeof voidRaw === 'object' ? (voidRaw as Record<string, unknown>) : null;
+  return {
+    id: String(row.id ?? ''),
+    action: String(row.action ?? ''),
+    at: String(row.at ?? row.createdAt ?? row.created_at ?? ''),
+    staffId: row.staffId != null ? String(row.staffId) : row.staff_id != null ? String(row.staff_id) : null,
+    staffName: row.staffName != null ? String(row.staffName) : row.staff_name != null ? String(row.staff_name) : null,
+    staffRole: row.staffRole != null ? String(row.staffRole) : row.staff_role != null ? String(row.staff_role) : null,
+    orderId: row.orderId != null ? String(row.orderId) : row.order_id != null ? String(row.order_id) : null,
+    tableId: row.tableId != null ? String(row.tableId) : row.table_id != null ? String(row.table_id) : null,
+    tableLabel: row.tableLabel != null ? String(row.tableLabel) : row.table_label != null ? String(row.table_label) : null,
+    summary: row.summary != null ? String(row.summary) : null,
+    beforeJson: row.beforeJson != null ? String(row.beforeJson) : row.before_json != null ? String(row.before_json) : null,
+    afterJson: row.afterJson != null ? String(row.afterJson) : row.after_json != null ? String(row.after_json) : null,
+    voidItem: voidRec ? {
+      id: String(voidRec.id ?? ''),
+      orderId: String(voidRec.orderId ?? voidRec.order_id ?? ''),
+      orderStatus: String(voidRec.orderStatus ?? voidRec.order_status ?? ''),
+      tableId: String(voidRec.tableId ?? voidRec.table_id ?? ''),
+      tableLabel: String(voidRec.tableLabel ?? voidRec.table_label ?? ''),
+      name: String(voidRec.name ?? ''),
+      khmerName: voidRec.khmerName != null ? String(voidRec.khmerName) : voidRec.khmer_name != null ? String(voidRec.khmer_name) : null,
+      qty: Number(voidRec.qty ?? 1) || 1,
+      unitPrice: Number(voidRec.unitPrice ?? voidRec.unit_price ?? 0) || 0,
+      categoryType: voidRec.categoryType != null ? String(voidRec.categoryType) : null,
+      size: voidRec.size != null ? String(voidRec.size) : null,
+      voidedByStaffId: voidRec.voidedByStaffId != null ? String(voidRec.voidedByStaffId) : null,
+      voidedByStaffName: voidRec.voidedByStaffName != null ? String(voidRec.voidedByStaffName) : null,
+      voidedAt: String(voidRec.voidedAt ?? voidRec.voided_at ?? ''),
+      voidReason: voidRec.voidReason != null ? String(voidRec.voidReason) : voidRec.void_reason != null ? String(voidRec.void_reason) : null,
+    } : null,
+  };
+}
+
 export const auditApi = {
-  list: (params?: AuditLogQuery) =>
-    get<AuditLog[]>('/audit-logs', params as Record<string, string | number | boolean | undefined>),
-  forOrder: (orderId: string) =>
-    get<AuditLog[]>(`/audit-logs/order/${encodeURIComponent(orderId)}`),
+  list: async (params?: AuditLogQuery): Promise<AuditLogPage> => {
+    const data = await get<unknown>('/audit-logs', params as Record<string, string | number | boolean | undefined>);
+    return unwrapAuditPage(data);
+  },
+  get: async (id: string) => {
+    const data = await get<unknown>(`/audit-logs/${encodeURIComponent(id)}`);
+    return normalizeAuditLog(data);
+  },
+  forOrder: async (orderId: string) => {
+    const data = await get<unknown>(`/audit-logs/order/${encodeURIComponent(orderId)}`);
+    return (Array.isArray(data) ? data : []).map(normalizeAuditLog);
+  },
 };
+
+function unwrapAuditPage(data: unknown): AuditLogPage {
+  if (Array.isArray(data)) {
+    const items = data.map(normalizeAuditLog);
+    return { items, total: items.length, page: 1, pageSize: items.length || 50 };
+  }
+  const rec = data && typeof data === 'object' ? (data as Record<string, unknown>) : {};
+  const rawItems = Array.isArray(rec.items) ? rec.items : Array.isArray(rec.content) ? rec.content : [];
+  const items = rawItems.map(normalizeAuditLog);
+  const total = Number(rec.total ?? rec.totalElements ?? items.length) || 0;
+  const page = Number(rec.page ?? ((Number(rec.number) || 0) + 1)) || 1;
+  const pageSize = Number(rec.pageSize ?? rec.size ?? 50) || 50;
+  return { items, total, page, pageSize };
+}
 
 // ─── Roster ───────────────────────────────────────────────────────────────────
 export const rosterApi = {

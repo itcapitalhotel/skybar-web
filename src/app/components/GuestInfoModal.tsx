@@ -25,11 +25,13 @@ interface GuestInfoModalProps {
 
 export default function GuestInfoModal({ table, onClose, onConfirm, zones: zonesProp, initialGuests, initialNote, guestName, variant = 'seat' }: GuestInfoModalProps) {
   const addGuests = variant === 'add-guests';
-  const startingGuests = initialGuests && initialGuests > 0
-    ? initialGuests
-    : table.guests > 0
-      ? table.guests
-      : 2;
+  const startingGuests = addGuests
+    ? (initialGuests != null && initialGuests >= 0 ? initialGuests : Math.max(0, table.guests))
+    : (initialGuests && initialGuests > 0
+      ? initialGuests
+      : table.guests > 0
+        ? table.guests
+        : 2);
   const [guestCount, setGuestCount] = useState<number>(startingGuests);
   const [tableNote, setTableNote] = useState<string>(initialNote ?? '');
   const [zones, setZones] = useState<ZoneData[]>(zonesProp ?? []);
@@ -73,7 +75,7 @@ export default function GuestInfoModal({ table, onClose, onConfirm, zones: zones
     return () => { cancelled = true; };
   }, [addGuests, table.id]);
 
-  const decrement = () => setGuestCount(prev => Math.max(1, prev - 1));
+  const decrement = () => setGuestCount(prev => Math.max(0, prev - 1));
   const increment = () => setGuestCount(prev => prev + 1);
 
   const handleConfirm = () => {
@@ -85,9 +87,9 @@ export default function GuestInfoModal({ table, onClose, onConfirm, zones: zones
   const zoneLabel = matched?.label || table.zone || 'Zone';
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
       <div className="modal-overlay absolute inset-0" onClick={onClose} />
-      <div className="relative w-full max-w-sm glass-card-elevated rounded-2xl border border-border flex flex-col overflow-hidden fade-in">
+      <div className="relative w-full max-w-sm max-h-[92dvh] glass-card-elevated rounded-t-2xl sm:rounded-2xl border border-border flex flex-col overflow-hidden fade-in">
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-4 border-b border-border">
           <div>
@@ -110,7 +112,7 @@ export default function GuestInfoModal({ table, onClose, onConfirm, zones: zones
         </div>
 
         {/* Body */}
-        <div className="px-5 py-5 space-y-5">
+        <div className="px-5 py-5 space-y-5 overflow-y-auto overscroll-contain">
           {/* Guest Count */}
           <div>
             <label className="text-xs font-medium text-muted-foreground mb-2 flex items-center gap-1.5">
@@ -121,7 +123,8 @@ export default function GuestInfoModal({ table, onClose, onConfirm, zones: zones
               <button
                 type="button"
                 onClick={decrement}
-                className="w-11 h-11 rounded-xl border border-border bg-muted/30 text-muted-foreground hover:text-foreground hover:bg-muted/50 flex items-center justify-center transition-all"
+                disabled={guestCount <= 0}
+                className="w-11 h-11 rounded-xl border border-border bg-muted/30 text-muted-foreground hover:text-foreground hover:bg-muted/50 flex items-center justify-center transition-all disabled:opacity-40 disabled:pointer-events-none"
               >
                 <Minus size={16} />
               </button>
@@ -185,11 +188,11 @@ export default function GuestInfoModal({ table, onClose, onConfirm, zones: zones
         </div>
 
         {/* Footer */}
-        <div className="px-5 pb-5">
+        <div className="px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
           <button
             type="button"
             onClick={handleConfirm}
-            className="w-full btn-primary rounded-xl py-3 font-semibold text-sm flex items-center justify-center gap-2"
+            className="w-full btn-primary min-h-12 rounded-xl py-3 font-semibold text-sm flex items-center justify-center gap-2"
           >
             {addGuests ? 'Save guests' : 'Continue to Menu'}
             {!addGuests && <ArrowRight size={16} />}

@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { ArrowLeft, Plus, Search, User, Edit2, Trash2, X, CheckCircle2, Eye, EyeOff, Zap } from 'lucide-react';
 import { staffApi, usersApi } from '@/lib/api/client';
 import { useAuthRole } from '@/hooks/useAuthUser';
+import { hasAccess } from '@/lib/accessRules';
 import type { StaffUser, UserRole, UserStatus, CreateUserRequest, UpdateUserRequest } from '@/lib/api/types';
 
 const ROLE_CONFIG: Record<UserRole, { color: string; bg: string; border: string; icon: string }> = {
@@ -49,7 +50,9 @@ function formatLastActive(value?: string) {
 }
 
 export default function UserManagementPage() {
-  const canDelete = useAuthRole() === 'Admin';
+  const userRole = useAuthRole();
+  const canDelete = hasAccess(userRole, 'staff.delete');
+  const canManage = hasAccess(userRole, 'staff.manage');
   const [users, setUsers] = useState<StaffUser[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -220,6 +223,7 @@ export default function UserManagementPage() {
             </div>
           </div>
           <div className="ml-auto">
+            {canManage ? (
             <button
               onClick={openCreate}
               className="flex items-center gap-1.5 md:gap-2 px-3 md:px-4 py-2 rounded-xl text-xs md:text-sm font-semibold transition-all"
@@ -228,6 +232,7 @@ export default function UserManagementPage() {
               <Plus size={13} />
               <span className="hidden sm:inline">New </span>User
             </button>
+            ) : null}
           </div>
         </div>
       </div>
@@ -334,6 +339,7 @@ export default function UserManagementPage() {
                   </div>
                   {/* Actions */}
                   <div className="col-span-4 md:col-span-2 flex items-center justify-end gap-1.5 opacity-0 group-hover:opacity-100 transition-opacity">
+                    {canManage ? (
                     <button
                       onClick={() => openEdit(user)}
                       className="w-7 h-7 rounded-lg flex items-center justify-center transition-all"
@@ -342,6 +348,8 @@ export default function UserManagementPage() {
                     >
                       <Edit2 size={12} />
                     </button>
+                    ) : null}
+                    {canManage ? (
                     <button
                       onClick={() => toggleStatus(user.id)}
                       className="w-7 h-7 rounded-lg flex items-center justify-center transition-all"
@@ -350,6 +358,7 @@ export default function UserManagementPage() {
                     >
                       <Zap size={12} />
                     </button>
+                    ) : null}
                     {canDelete && (
                       <button
                         onClick={() => setDeleteConfirm(user.id)}

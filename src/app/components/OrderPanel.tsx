@@ -5,7 +5,9 @@ import { createPortal } from 'react-dom';
 import { ArrowLeftRight, Trash2, SplitSquareHorizontal, CreditCard, AlertTriangle, CheckCircle2, Clock, XCircle, Users, FileText, Minus, Plus, X, Printer } from 'lucide-react';
 import { TableData, OrderItem, calcOrderTotal } from './floorData';
 import { billedLineTotal, isFreeLine } from '@/lib/orderFree';
+import { courseBadgeClass, courseLabel, parseMenuCourse } from '@/lib/menuCourse';
 import type { UserRole } from '@/lib/api/types';
+import { hasAccess } from '@/lib/accessRules';
 import { applyVenueRates, loadVenueRates, DEFAULT_VENUE_RATES } from '@/lib/venueRates';
 import { collectAmountDue, depositMethodLabel, formatDepositBadge } from '@/lib/bookingDeposit';
 import { toast } from 'sonner';
@@ -126,8 +128,13 @@ export default function OrderPanel({
   const depositBadge = formatDepositBadge(depositAmount, table.guestName);
   const minSpendGap = table.minSpend ? Math.max(0, table.minSpend - subtotal) : 0;
 
-  const canSplit = role === 'Admin' || role === 'Manager' || role === 'Supervisor' || role === 'Service' || role === 'Bartender' || role === 'Cashier';
-  const canPay = role === 'Admin' || role === 'Manager' || role === 'Supervisor' || role === 'Service' || role === 'Bartender' || role === 'Cashier';
+  const canSplit = hasAccess(role, 'pos.split');
+  const canPay = hasAccess(role, 'pos.pay');
+  const canVoid = hasAccess(role, 'pos.void');
+  const canUpdateItem = hasAccess(role, 'pos.update_item');
+  const canClear = hasAccess(role, 'pos.clear_order');
+  const canTransfer = hasAccess(role, 'pos.transfer');
+  const canPrintBill = hasAccess(role, 'pos.print_bill');
 
   const closeVoidModal = () => {
     if (voiding) return;
@@ -136,6 +143,10 @@ export default function OrderPanel({
   };
 
   const runVoid = async (itemId: string, reason: string, withManagerApproval: boolean) => {
+    if (!canVoid) {
+      toast.error('Void is not allowed');
+      return;
+    }
     setVoiding(true);
     try {
       await onVoidItem(itemId, reason);
@@ -191,6 +202,10 @@ export default function OrderPanel({
 
   const runDecrease = async (itemId: string, qty: number, reason: string) => {
     if (!onDecreaseItem) return;
+    if (!canVoid) {
+      toast.error('Void is not allowed');
+      return;
+    }
     setDecreaseSaving(true);
     try {
       await onDecreaseItem(itemId, qty, reason);
@@ -241,6 +256,7 @@ export default function OrderPanel({
             ) : null}
           </div>
           <div className="flex gap-1.5 flex-shrink-0">
+            {canTransfer ? (
             <button
               type="button"
               onClick={() => {
@@ -258,7 +274,8 @@ export default function OrderPanel({
               <ArrowLeftRight size={14} />
               <span>Move</span>
             </button>
-            {activeItems.length === 0 ? (
+            ) : null}
+            {activeItems.length === 0 && canClear ? (
               <button
                 onClick={() => { void onClearTable(); }}
                 className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-rose-500/20 bg-rose-500/10 px-2.5 text-xs font-medium text-rose-400 transition-colors hover:bg-rose-500/20"
@@ -298,15 +315,35 @@ export default function OrderPanel({
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
                     <p className="text-sm font-medium leading-snug text-foreground break-words">
-                      {item.status === 'Voided' || !onIncreaseItem ? (
+                      {item.status === 'Voided' || !onIncreaseItem || !canUpdateItem ? (
                         <span className="font-semibold text-muted-foreground text-tabular">{item.qty}× </span>
                       ) : null}
                       <BilingualItemName name={item.name} khmerName={item.khmerName} />
                     </p>
+                    {item.setItems?.length ? (
+                      <ul className="mt-1 space-y-0.5 pl-3 border-l border-border/70">
+                        {item.setItems.map((pick, i) => (
+                          <li key={`${item.id}-set-${pick.menuItemId}-${i}`} className="text-[11px] text-muted-foreground">
+                            {(pick.qty * item.qty)}× {pick.name || pick.menuItemId}
+                            {pick.size ? ` · ${pick.size}` : ''}
+                            {courseLabel(parseMenuCourse(pick.course)) ? (
+                              <span className={`ml-1 text-[9px] font-semibold uppercase tracking-wide px-1 py-px rounded border ${courseBadgeClass(parseMenuCourse(pick.course))}`}>
+                                {courseLabel(parseMenuCourse(pick.course))}
+                              </span>
+                            ) : null}
+                          </li>
+                        ))}
+                      </ul>
+                    ) : null}
                     <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                       {item.size ? (
                         <span className="rounded-md border border-primary/20 bg-primary/10 px-1.5 py-0.5 text-[11px] font-medium text-primary">
                           {item.size}
+                        </span>
+                      ) : null}
+                      {courseLabel(parseMenuCourse(item.course)) ? (
+                        <span className={`rounded-full border px-1.5 py-0.5 text-[10px] font-semibold ${courseBadgeClass(parseMenuCourse(item.course))}`}>
+                          {courseLabel(parseMenuCourse(item.course))}
                         </span>
                       ) : null}
                       {isFreeLine(item) ? (
@@ -324,7 +361,7 @@ export default function OrderPanel({
                     ${billedLineTotal(item).toFixed(2)}
                   </span>
                 </div>
-                {item.status !== 'Voided' && onUpdateNote ? (
+                {item.status !== 'Voided' && onUpdateNote && canUpdateItem ? (
                   <NoteField
                     itemId={item.id}
                     saved={item.notes ?? ''}
@@ -354,8 +391,9 @@ export default function OrderPanel({
                 ) : null}
                 {item.status !== 'Voided' && (
                   <div className="mt-2.5 flex items-center justify-between gap-2">
-                    {onIncreaseItem && onDecreaseItem ? (
+                    {onIncreaseItem && onDecreaseItem && (canUpdateItem || canVoid) ? (
                       <div className="inline-flex items-center overflow-hidden rounded-lg border border-border">
+                        {canVoid ? (
                         <button
                           type="button"
                           className="flex h-10 w-10 items-center justify-center text-muted-foreground hover:bg-muted hover:text-foreground"
@@ -368,7 +406,9 @@ export default function OrderPanel({
                         >
                           <Minus size={16} />
                         </button>
+                        ) : <span className="w-10" />}
                         <span className="w-8 text-center text-sm font-semibold tabular-nums">{item.qty}</span>
+                        {canUpdateItem ? (
                         <button
                           type="button"
                           className="flex h-10 w-10 items-center justify-center text-muted-foreground hover:bg-muted hover:text-foreground"
@@ -380,8 +420,10 @@ export default function OrderPanel({
                         >
                           <Plus size={16} />
                         </button>
+                        ) : <span className="w-10" />}
                       </div>
                     ) : <span />}
+                    {canVoid ? (
                     <button
                       type="button"
                       onClick={() => {
@@ -392,8 +434,9 @@ export default function OrderPanel({
                       title="Remove item"
                     >
                       <XCircle size={15} />
-                      Remove
+                      Void
                     </button>
+                    ) : <span />}
                   </div>
                 )}
               </div>
@@ -436,7 +479,7 @@ export default function OrderPanel({
         </div>
 
         <div className="space-y-2 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-1">
-          <div className={`grid gap-2 ${canSplit ? 'grid-cols-2' : 'grid-cols-1'}`}>
+          <div className={`grid gap-2 ${canSplit && canPrintBill ? 'grid-cols-2' : 'grid-cols-1'}`}>
             {canSplit && (
               <button
                 onClick={onOpenSplit}
@@ -447,6 +490,7 @@ export default function OrderPanel({
                 Split
               </button>
             )}
+            {canPrintBill ? (
             <button
               type="button"
               disabled={activeItems.length === 0}
@@ -456,6 +500,7 @@ export default function OrderPanel({
               <Printer size={16} />
               Print bill
             </button>
+            ) : null}
           </div>
 
           {canPay && (

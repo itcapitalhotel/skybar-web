@@ -5,6 +5,7 @@ import { Loader2, RotateCcw, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { configApi, ordersApi, orderTypesApi, paymentsApi } from '@/lib/api/client';
 import { useAuthRole } from '@/hooks/useAuthUser';
+import { hasAccess } from '@/lib/accessRules';
 import { canViewAudit } from '@/lib/navRoles';
 import AuditHistoryPanel from '@/app/audit/AuditHistoryPanel';
 import type { EntType, OrderDetailsPayment, OrderDetailsResponse, OrderType, UpdateClosedOrderRequest } from '@/lib/api/types';
@@ -88,7 +89,7 @@ function formFromDetail(detail: OrderDetailsResponse, paymentId: string, note: s
     cashTendered: moneyInput(payment?.cashTendered ?? detail.cashTendered),
     roomNumber: (payment?.roomNumber ?? detail.roomNumber ?? '').trim(),
     tip: moneyInput(payment?.tip ?? detail.tip),
-    guestCount: detail.covers != null && detail.covers > 0 ? String(detail.covers) : '',
+    guestCount: detail.covers != null && detail.covers >= 0 ? String(detail.covers) : '',
     orderTypeId: detail.orderTypeId ?? '',
     note,
     closedAt: toDatetimeLocal(closedSource),
@@ -176,7 +177,7 @@ function applyPartyFields(
 ): string | null {
   if (form.guestCount.trim() !== base.guestCount.trim()) {
     const n = Number(form.guestCount.trim());
-    if (!Number.isInteger(n) || n < 1) return 'Guest count must be at least 1.';
+    if (!Number.isInteger(n) || n < 0) return 'Guest count must be 0 or more.';
     body.guestCount = n;
   }
   if (form.orderTypeId !== base.orderTypeId) {
@@ -235,6 +236,8 @@ export default function ReopenOrderDialog({
   const [timezone, setTimezone] = useState('Asia/Phnom_Penh');
   const role = useAuthRole();
   const showAudit = canViewAudit(role);
+  const canReopen = hasAccess(role, 'pos.reopen');
+  const canUpdatePaid = hasAccess(role, 'pos.update_paid');
 
   useEffect(() => {
     if (!showAudit) return;
@@ -402,6 +405,7 @@ export default function ReopenOrderDialog({
             <p className="text-sm text-rose-400">{loadError}</p>
           ) : forms.length > 0 ? (
             <>
+              {canUpdatePaid ? (
               <section className="space-y-3">
                 <div>
                   <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Correct payment</h3>
@@ -547,7 +551,9 @@ export default function ReopenOrderDialog({
                   {saving ? 'Saving…' : 'Save payment correction'}
                 </button>
               </section>
+              ) : null}
 
+              {canReopen ? (
               <section className="space-y-3 border-t border-border pt-4">
                 <div>
                   <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Reopen to change items</h3>
@@ -586,6 +592,7 @@ export default function ReopenOrderDialog({
                   </button>
                 )}
               </section>
+              ) : null}
 
               {showAudit ? (
                 <AuditHistoryPanel orderId={orderId} timezone={timezone} refreshKey={historyKey} />

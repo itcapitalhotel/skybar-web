@@ -1,4 +1,6 @@
 import { billedLineTotal } from '@/lib/orderFree';
+import type { MenuCourse, OrderSetItem } from '@/lib/api/types';
+import { applyVenueRates, DEFAULT_VENUE_RATES, type VenueRates } from '@/lib/venueRates';
 
 export type TableStatus = 'available' | 'occupied' | 'reserved' | 'bill';
 export type TableShape = 'circle' | 'rect' | 'cabana' | 'stool';
@@ -121,6 +123,13 @@ export interface OrderItem {
   categoryType?: 'food' | 'drink';
   discountPercent?: number;
   free?: boolean;
+  /** Cart send only: how many of qty are FREE. Backend returns split lines. */
+  freeQty?: number;
+  /** SET choice picks (per one SET). Null/omitted on ordinary items. [] = all groups fixed. */
+  setItems?: OrderSetItem[] | null;
+  isSet?: boolean;
+  setGroupNo?: number;
+  course?: MenuCourse | 'none' | null;
 }
 
 export function formatTimer(minutes: number): string {
@@ -133,4 +142,20 @@ export function formatTimer(minutes: number): string {
 
 export function calcOrderTotal(items: OrderItem[]): number {
   return items.reduce((acc, i) => acc + billedLineTotal(i), 0);
+}
+
+/** Line net + service charge + VAT from GET /config (admin-config). */
+export function displayTableOrderTotal(
+  table: Pick<TableData, 'orderTotal'>,
+  items: OrderItem[] = [],
+  orderApiTotal?: number,
+  rates: VenueRates = DEFAULT_VENUE_RATES,
+): number {
+  const subtotal = calcOrderTotal(items);
+  if (subtotal > 0) return applyVenueRates(subtotal, rates).total;
+  const listed = Number(table.orderTotal);
+  if (Number.isFinite(listed) && listed > 0) return listed;
+  const fromOrder = Number(orderApiTotal);
+  if (Number.isFinite(fromOrder) && fromOrder > 0) return fromOrder;
+  return 0;
 }

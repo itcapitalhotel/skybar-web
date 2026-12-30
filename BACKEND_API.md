@@ -688,7 +688,7 @@ Tests the **saved** printer row (IP/port on `zone_printers`) — same TCP semant
 
 #### Category kitchen printers (food/drink tickets — **not** receipt `zone_printers`)
 
-Receipt printers stay on **`/zones/{zoneId}/printers`**. Category tickets use **`kitchen_stations`** + **`menu_category_kitchen_stations`**. **No zone** in category printer URLs or admin UI.
+Receipt printers stay on **`/zones/{zoneId}/printers`**. Category tickets use **`kitchen_stations`** + **`menu_category_kitchen_stations`**. Category printer URLs stay unzoned; each printer row may include **`zoneIds`** (empty = all zones). The backend picks the printer from the **table’s zone**.
 
 **Front-end spec:** [`docs/FRONTEND_CATEGORY_PRINTERS.md`](docs/FRONTEND_CATEGORY_PRINTERS.md) · Admin UI: [`docs/FRONTEND_ADMIN_CATEGORY_PRINTERS.md`](docs/FRONTEND_ADMIN_CATEGORY_PRINTERS.md)
 
@@ -718,11 +718,14 @@ Alternate path; same `{ categoryId, categoryLabel?, printers[] }` shape as `GET 
       "id": "ks-001",
       "name": "Bar",
       "printerIp": "192.168.1.50",
-      "printerPort": 9100
+      "printerPort": 9100,
+      "zoneIds": []
     }
   ]
 }
 ```
+
+`zoneIds` is always an array on responses (`[]` = print for all zones).
 
 #### `PUT /api/menu/categories/{categoryId}/printers` — **Auth:** Admin
 
@@ -731,15 +734,22 @@ Alternate path; same `{ categoryId, categoryLabel?, printers[] }` shape as `GET 
 ```json
 {
   "printers": [
-    { "id": "ks-001", "name": "Bar", "printerIp": "192.168.1.50", "printerPort": 9100 },
-    { "name": "Grill", "printerIp": "192.168.1.51", "printerPort": 9100 }
+    { "id": "ks-001", "name": "Bar", "printerIp": "192.168.1.50", "printerPort": 9100, "zoneIds": [] },
+    { "name": "Grill", "printerIp": "192.168.1.51", "printerPort": 9100, "zoneIds": ["zoneId1"] }
   ]
 }
 ```
 
 Include **`id`** on existing rows; omit **`id`** for new printers.
 
-**Front-end:** Admin Config → **Category Printer** — name / IP / port rows per category, one Save → one PUT.
+- **`zoneIds: []`** — print for all zones
+- **`zoneIds: ["a","b"]`** — print only when the table is in those zones
+- omit or `null` — backend keeps the saved zones
+- unknown zone id → error `Zone not found: …`
+
+Always send `zoneIds` from Admin Config so “All zones” can be saved as `[]`.
+
+**Front-end:** Admin Config → **Category Printer** — name / IP / port / zone chips per category, one Save → one PUT.
 
 **Runtime:** `POST /orders/{tableId}/items` returns **`kitchenPrintJobs`**; WebSocket **`/topic/print/kitchen`**. Not `receiptPrinter`.
 

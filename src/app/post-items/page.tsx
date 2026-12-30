@@ -11,13 +11,23 @@ import {
 import { menuApi, menuCategoryApi } from '@/lib/api/client';
 import { compareMenuItemId } from '@/lib/api/mappers';
 import { useAuthRole } from '@/hooks/useAuthUser';
+import { hasAccess } from '@/lib/accessRules';
 import type { ApiMenuItem, MenuCategory, MenuCategoryType, MenuItemSize } from '@/lib/api/types';
+import { MENU_COURSES, courseLabel, parseMenuCourse } from '@/lib/menuCourse';
 import {
   MENU_CATEGORY_TYPE_OPTIONS,
   categoryTypeBadgeClass,
   categoryTypeLabel,
 } from '@/lib/menuCategory';
 import { toast } from 'sonner';
+import { setGroupsPayload } from '@/lib/menuSet';
+import SetGroupsEditor, {
+  draftsToSetGroups,
+  emptySetGroup,
+  groupsFromApi,
+  validateSetGroups,
+  type SetGroupDraft,
+} from './SetGroupsEditor';
 
 interface SizeRow {
   key: string;
@@ -32,7 +42,11 @@ interface ItemFormData {
   description: string;
   popular: boolean;
   available: boolean;
+  isSet: boolean;
+  pickOneGroup: boolean;
+  setGroups: SetGroupDraft[];
   sizes: SizeRow[];
+  course: '' | 'starter' | 'main_course' | 'dessert';
 }
 
 function newSizeRow(label = '', price = ''): SizeRow {
@@ -46,7 +60,11 @@ const EMPTY_FORM: ItemFormData = {
   description: '',
   popular: false,
   available: true,
+  isSet: false,
+  pickOneGroup: true,
+  setGroups: [emptySetGroup('Main')],
   sizes: [newSizeRow('Single', ''), newSizeRow('Double', '')],
+  course: '',
 };
 
 function formatPriceRange(sizes: MenuItemSize[] | undefined): string {
@@ -89,13 +107,19 @@ function formToPayload(form: ItemFormData): Partial<ApiMenuItem> | null {
     sizes,
     popular: form.popular,
     available: form.available,
+    ...(form.course ? { course: form.course } : {}),
   };
+}
+
+function apiErrorMessage(err: unknown, fallback: string): string {
+  return err instanceof Error && err.message.trim() ? err.message : fallback;
 }
 
 export default function PostItemsPage() {
   const role = useAuthRole();
-  const canDelete = role === 'Admin';
-  const canManageCatalog = role === 'Admin' || role === 'Manager' || role === 'Supervisor';
+  const canDelete = hasAccess(role, 'catalog.delete');
+  const canManageCatalog = hasAccess(role, 'catalog.manage');
+  const canAvailability = hasAccess(role, 'catalog.availability');
   const [lockOpen, setLockOpen] = useState(false);
   const [items, setItems] = useState<ApiMenuItem[]>([]);
   const [categories, setCategories] = useState<MenuCategory[]>([]);
@@ -181,6 +205,9 @@ export default function PostItemsPage() {
     setForm({
       ...EMPTY_FORM,
       categoryId: activeCategories[activeCategories.length - 1]?.id ?? '',
+      isSet: false,
+      pickOneGroup: true,
+      setGroups: [emptySetGroup('Main')],
       sizes: [newSizeRow('Single', ''), newSizeRow('Double', '')],
     });
     setDrawerOpen(true);
@@ -195,9 +222,13 @@ export default function PostItemsPage() {
       description: item.description ?? '',
       popular: Boolean(item.popular),
       available: item.available !== false,
-      sizes: (item.sizes?.length ? item.sizes : [{ label: 'Single', price: 0 }]).map((s) =>
+      isSet: item.isSet === true,
+      pickOneGroup: item.pickOneGroup !== false,
+      setGroups: groupsFromApi(item.setGroups),
+      sizes: (item.sizes?.length ? item.sizes : [{ label: item.isSet ? 'SET' : 'Single', price: 0 }]).map((s) =>
         newSizeRow(s.label, String(s.price)),
       ),
+      course: parseMenuCourse(item.course) ?? '',
     });
     setDrawerOpen(true);
   };
@@ -238,23 +269,41 @@ export default function PostItemsPage() {
 
     const payload = formToPayload(form);
     if (!payload) return;
+    payload.course = form.course || (editingItem ? 'none' : null);
+
+    if (form.isSet) {
+      const setError = validateSetGroups(form.setGroups, items.filter((i) => i.id !== editingItem?.id));
+      if (setError) {
+        toast.error(setError);
+        return;
+      }
+      if (form.pickOneGroup && form.setGroups.some((g) => !g.label.trim())) {
+        toast.error('Give every group a clear name — staff choose by that name');
+        return;
+      }
+      payload.setGroups = setGroupsPayload(draftsToSetGroups(form.setGroups));
+      payload.pickOneGroup = form.pickOneGroup;
+    } else if (editingItem?.isSet) {
+      payload.setGroups = [];
+      payload.pickOneGroup = null;
+    }
 
     setSaving(true);
     try {
       if (editingItem) {
         const updated = await menuApi.update(editingItem.id, payload);
         setItems((prev) => prev.map((i) => (i.id === editingItem.id ? updated : i)));
-        toast.success('Menu item updated');
+        toast.success(form.isSet ? 'SET updated' : 'Menu item updated');
       } else {
         const created = await menuApi.create(payload);
         setItems((prev) => [created, ...prev]);
         if (created.categoryId) setFilterCategory(created.categoryId);
-        toast.success('Menu item posted');
+        toast.success(form.isSet ? 'SET posted' : 'Menu item posted');
       }
       setDrawerOpen(false);
       setEditingItem(null);
-    } catch {
-      toast.error(editingItem ? 'Failed to update item' : 'Failed to post item');
+    } catch (err) {
+      toast.error(apiErrorMessage(err, editingItem ? 'Failed to update item' : 'Failed to post item'));
     } finally {
       setSaving(false);
     }
@@ -265,8 +314,8 @@ export default function PostItemsPage() {
       await menuApi.delete(id);
       setItems((prev) => prev.filter((i) => i.id !== id));
       toast.success('Menu item deleted');
-    } catch {
-      toast.error('Failed to delete item');
+    } catch (err) {
+      toast.error(apiErrorMessage(err, 'Failed to delete item'));
     }
     setDeleteConfirm(null);
   };
@@ -279,8 +328,8 @@ export default function PostItemsPage() {
         prev.map((i) => (i.id === item.id ? { ...i, available: next } : i)),
       );
       toast.success(next ? 'Item is now live on menu' : 'Item hidden from menu');
-    } catch {
-      toast.error('Failed to update availability');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to update availability');
     }
   };
 
@@ -457,6 +506,16 @@ export default function PostItemsPage() {
                       >
                         {categoryTypeLabel(typeById[item.categoryId])}
                       </span>
+                      {item.isSet && (
+                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-pink-500/15 text-pink-400 border border-pink-500/25 font-semibold">
+                          SET
+                        </span>
+                      )}
+                      {courseLabel(parseMenuCourse(item.course)) ? (
+                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-400 border border-sky-500/25 font-semibold">
+                          {courseLabel(parseMenuCourse(item.course))}
+                        </span>
+                      ) : null}
                       {item.popular && (
                         <span className="inline-flex items-center gap-0.5 text-[10px] px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-400 border border-amber-500/25">
                           <Star size={9} /> Popular
@@ -470,6 +529,15 @@ export default function PostItemsPage() {
                     </div>
                     {item.description && (
                       <p className="text-xs text-muted-foreground mb-2 line-clamp-2">{item.description}</p>
+                    )}
+                    {item.isSet && (item.setGroups?.length ?? 0) > 0 && (
+                      <p className="text-[11px] text-muted-foreground mb-2">
+                        {(item.setGroups ?? []).map((g) => {
+                          const n = g.items?.length ?? 0;
+                          const pick = g.choose != null && !g.fixed ? `choose ${g.choose}` : 'included';
+                          return `${g.label} (${pick}, ${n} item${n === 1 ? '' : 's'})`;
+                        }).join(' · ')}
+                      </p>
                     )}
                     <div className="flex flex-wrap gap-2">
                       {(item.sizes ?? []).map((size) => (
@@ -487,6 +555,7 @@ export default function PostItemsPage() {
                   <div className="flex items-center gap-2 md:flex-col md:items-end shrink-0">
                     <p className="text-sm font-bold text-foreground md:mb-1">{formatPriceRange(item.sizes)}</p>
                     <div className="flex items-center gap-1">
+                      {canAvailability ? (
                       <button
                         onClick={() => void toggleAvailability(item)}
                         className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-all"
@@ -494,12 +563,15 @@ export default function PostItemsPage() {
                         {item.available === false ? <EyeOff size={12} /> : <Eye size={12} />}
                         {item.available === false ? 'Show' : 'Hide'}
                       </button>
+                      ) : null}
+                      {canManageCatalog ? (
                       <button
                         onClick={() => openEdit(item)}
                         className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-all"
                       >
                         <Edit2 size={12} /> Edit
                       </button>
+                      ) : null}
                       {canDelete && (deleteConfirm === item.id ? (
                         <>
                           <button
@@ -544,7 +616,7 @@ export default function PostItemsPage() {
                     {editingItem ? 'Edit Menu Item' : 'Post Menu Item'}
                   </h3>
                   <p className="text-xs text-muted-foreground mt-0.5">
-                    {editingItem ? 'Update name, Khmer name, category, sizes, and prices' : 'Add a name, Khmer name, category, sizes, and prices'}
+                    {editingItem ? 'Update name, category, sizes, SET groups, and prices' : 'Add a name, category, sizes, SET groups, and prices'}
                   </p>
                 </div>
                 <button
@@ -656,6 +728,21 @@ export default function PostItemsPage() {
                 </div>
 
                 <div>
+                  <label className="text-xs font-medium text-muted-foreground block mb-1.5">Course</label>
+                  <select
+                    value={form.course}
+                    onChange={(e) => setForm((p) => ({ ...p, course: e.target.value as ItemFormData['course'] }))}
+                    className="w-full bg-input border border-border rounded-lg px-3 py-2.5 text-sm text-foreground focus:outline-none focus:border-primary"
+                  >
+                    <option value="">None</option>
+                    {MENU_COURSES.map((c) => (
+                      <option key={c.id} value={c.id}>{c.label}</option>
+                    ))}
+                  </select>
+                  <p className="text-[10px] text-muted-foreground mt-1">Optional. Kitchen prints this heading on the ticket. Staff can still change it per order.</p>
+                </div>
+
+                <div>
                   <label className="text-xs font-medium text-muted-foreground block mb-1.5">Description</label>
                   <textarea
                     value={form.description}
@@ -669,7 +756,9 @@ export default function PostItemsPage() {
                 {/* Sizes */}
                 <div>
                   <div className="flex items-center justify-between mb-2">
-                    <label className="text-xs font-medium text-muted-foreground">Sizes &amp; prices *</label>
+                    <label className="text-xs font-medium text-muted-foreground">
+                      {form.isSet ? 'SET price (sizes) *' : 'Sizes & prices *'}
+                    </label>
                     <button
                       type="button"
                       onClick={addSize}
@@ -712,9 +801,81 @@ export default function PostItemsPage() {
                     ))}
                   </div>
                   <p className="text-[10px] text-muted-foreground mt-2">
-                    e.g. Single $22 · Double $38 — matches MenuItemResponse.sizes[]
+                    {form.isSet
+                      ? 'The SET sells at this price. Inner items have no extra charge.'
+                      : 'e.g. Single $22 · Double $38 — matches MenuItemResponse.sizes[]'}
                   </p>
                 </div>
+
+                <label className="flex items-center justify-between gap-3 rounded-xl border border-border bg-muted/10 px-3 py-2.5 cursor-pointer">
+                  <span>
+                    <span className="block text-sm text-foreground font-medium">This is a SET</span>
+                    <span className="block text-[10px] text-muted-foreground mt-0.5">
+                      Built from existing menu items. Put it in any food or drink category.
+                    </span>
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={form.isSet}
+                    onChange={(e) => {
+                      const on = e.target.checked;
+                      setForm((p) => ({
+                        ...p,
+                        isSet: on,
+                        pickOneGroup: on ? true : p.pickOneGroup,
+                        setGroups: p.setGroups.length ? p.setGroups : [emptySetGroup('Main')],
+                        sizes: on && p.sizes.length > 1 && !p.sizes.some((s) => s.price.trim())
+                          ? [newSizeRow('SET', '')]
+                          : p.sizes,
+                      }));
+                    }}
+                    className="rounded border-border w-4 h-4"
+                  />
+                </label>
+
+                {form.isSet && (
+                  <>
+                    <div className="rounded-xl border border-border bg-muted/10 p-3 space-y-2">
+                      <p className="text-xs font-medium text-foreground">How guests pick this SET</p>
+                      <label className="flex items-start gap-2 text-sm text-foreground cursor-pointer">
+                        <input
+                          type="radio"
+                          name="pickOneGroup"
+                          checked={form.pickOneGroup}
+                          onChange={() => setForm((p) => ({ ...p, pickOneGroup: true }))}
+                          className="mt-1"
+                        />
+                        <span>
+                          Guest picks ONE group
+                          <span className="block text-[10px] text-muted-foreground">Default. Staff choose Main or Group 2, not both.</span>
+                        </span>
+                      </label>
+                      <label className="flex items-start gap-2 text-sm text-foreground cursor-pointer">
+                        <input
+                          type="radio"
+                          name="pickOneGroup"
+                          checked={!form.pickOneGroup}
+                          onChange={() => setForm((p) => ({ ...p, pickOneGroup: false }))}
+                          className="mt-1"
+                        />
+                        <span>
+                          All groups are included
+                          <span className="block text-[10px] text-muted-foreground">Use for 1 main + 1 drink style sets.</span>
+                        </span>
+                      </label>
+                      {form.pickOneGroup ? (
+                        <p className="text-[10px] text-muted-foreground">Give every group a clear name — staff pick by that name.</p>
+                      ) : null}
+                    </div>
+                    <SetGroupsEditor
+                      groups={form.setGroups}
+                      onChange={(setGroups) => setForm((p) => ({ ...p, setGroups }))}
+                      catalog={items}
+                      categories={categories}
+                      hideItemId={editingItem?.id}
+                    />
+                  </>
+                )}
 
                 <div className="flex flex-wrap gap-4 pt-1">
                   <label className="flex items-center gap-2 text-sm text-foreground cursor-pointer">

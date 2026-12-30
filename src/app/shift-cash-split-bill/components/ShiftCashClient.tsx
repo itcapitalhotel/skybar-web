@@ -6,11 +6,14 @@ import LockModal from '@/components/LockModal';
 import SplitBillModal from '@/components/SplitBillModal';
 import MergeTablesModal from '@/components/MergeTablesModal';
 import { tablesApi, ordersApi } from '@/lib/api/client';
-import { venueGrossMultiplier } from '@/lib/venueRates';
 import { billedLineTotal } from '@/lib/orderFree';
 import { displayTableLabel } from '@/lib/tableLabels';
 import type { TableData } from '@/lib/api/types';
 import type { TableData as FloorTableData, OrderItem } from '@/app/components/floorData';
+import { displayTableOrderTotal } from '@/app/components/floorData';
+import { DEFAULT_VENUE_RATES, loadVenueRates, type VenueRates } from '@/lib/venueRates';
+import { useAuthRole } from '@/hooks/useAuthUser';
+import { hasAccess } from '@/lib/accessRules';
 import {
   AlertCircle, SplitSquareHorizontal, ChevronRight, Merge, RefreshCw,
 } from 'lucide-react';
@@ -38,9 +41,12 @@ function apiTableToFloor(t: TableData): FloorTableData {
 }
 
 export default function ShiftCashClient() {
+  const role = useAuthRole();
+  const canSplit = hasAccess(role, 'pos.split');
+  const canMerge = hasAccess(role, 'pos.merge');
   const [lockOpen, setLockOpen] = useState(false);
   const [locked, setLocked] = useState(false);
-  const [activeTab, setActiveTab] = useState<ActiveTab>('split');
+  const [activeTab, setActiveTab] = useState<ActiveTab>(canSplit ? 'split' : 'merge');
   const [splitTableId, setSplitTableId] = useState<string | null>(null);
   const [splitOpen, setSplitOpen] = useState(false);
   const [mergeOpen, setMergeOpen] = useState(false);
@@ -48,6 +54,7 @@ export default function ShiftCashClient() {
   const [floorTables, setFloorTables] = useState<TableData[]>([]);
   const [tableOrders, setTableOrders] = useState<Record<string, OrderItem[]>>({});
   const [tableOrderTotals, setTableOrderTotals] = useState<Record<string, number>>({});
+  const [venueRates, setVenueRates] = useState<VenueRates>(DEFAULT_VENUE_RATES);
 
   const loadFloor = useCallback(async () => {
     setLoading(true);
@@ -81,21 +88,22 @@ export default function ShiftCashClient() {
     void loadFloor();
   }, [loadFloor]);
 
+  useEffect(() => {
+    void loadVenueRates().then(setVenueRates);
+  }, []);
+
   const occupiedBillTables = floorTables.filter(t => t.status === 'occupied' || t.status === 'bill');
   const floorTableShapes = occupiedBillTables.map(apiTableToFloor);
 
   const splitTable = splitTableId ? floorTables.find(t => t.id === splitTableId) : null;
   const splitItems = splitTableId ? (tableOrders[splitTableId] || []).filter(i => i.status !== 'Voided') : [];
-  const splitTotal = (() => {
-    if (!splitTableId) return 0;
-    const fromApi = tableOrderTotals[splitTableId];
-    if (fromApi != null && Number.isFinite(fromApi)) return fromApi;
-    return splitItems.reduce((a, i) => a + billedLineTotal(i), 0) * venueGrossMultiplier();
-  })();
+  const splitTotal = splitTable
+    ? displayTableOrderTotal(splitTable, splitItems, tableOrderTotals[splitTable.id], venueRates)
+    : 0;
 
   const TABS: { id: ActiveTab; label: string; icon: React.ReactNode }[] = [
-    { id: 'split', label: 'Split bill', icon: <SplitSquareHorizontal size={14} /> },
-    { id: 'merge', label: 'Merge tables', icon: <Merge size={14} /> },
+    ...(canSplit ? [{ id: 'split' as const, label: 'Split bill', icon: <SplitSquareHorizontal size={14} /> }] : []),
+    ...(canMerge ? [{ id: 'merge' as const, label: 'Merge tables', icon: <Merge size={14} /> }] : []),
   ];
 
   return (
@@ -174,8 +182,8 @@ export default function ShiftCashClient() {
               ) : (
                 <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-2">
                   {occupiedBillTables.map(t => {
-                    const items = tableOrders[t.id] || [];
-                    const total = items.reduce((a, i) => a + billedLineTotal(i), 0) * venueGrossMultiplier();
+                    const items = (tableOrders[t.id] || []).filter(i => i.status !== 'Voided');
+                    const total = displayTableOrderTotal(t, items, tableOrderTotals[t.id], venueRates);
                     return (
                       <button
                         key={t.id}
@@ -229,7 +237,7 @@ export default function ShiftCashClient() {
                           ) : null}
                         </span>
                         <span className="text-muted-foreground text-tabular">
-                          {item.free || Number(item.discountPercent) >= 100 ? 'FREE' : `$${(item.unitPrice * item.qty).toFixed(2)}`}
+                          {item.free || Number(item.discountPercent) >= 100 ? 'FREE' : `$${billedLineTotal(item).toFixed(2)}`}
                         </span>
                       </div>
                     ))}
@@ -283,8 +291,8 @@ export default function ShiftCashClient() {
               ) : (
                 <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-2">
                   {occupiedBillTables.map(t => {
-                    const items = tableOrders[t.id] || [];
-                    const total = items.reduce((a, i) => a + billedLineTotal(i), 0) * venueGrossMultiplier();
+                    const items = (tableOrders[t.id] || []).filter(i => i.status !== 'Voided');
+                    const total = displayTableOrderTotal(t, items, tableOrderTotals[t.id], venueRates);
                     return (
                       <div
                         key={t.id}
@@ -329,6 +337,7 @@ export default function ShiftCashClient() {
             menuItemId: i.menuItemId,
             size: i.size,
             notes: i.notes,
+            course: i.course && i.course !== 'none' ? i.course : undefined,
           }))}
           total={splitTotal}
           tableId={splitTable.id}
@@ -350,6 +359,7 @@ export default function ShiftCashClient() {
         onClose={() => setMergeOpen(false)}
         tables={floorTableShapes}
         tableOrders={tableOrders}
+        rates={venueRates}
         onMerged={() => loadFloor()}
       />
     </div>

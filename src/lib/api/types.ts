@@ -28,6 +28,19 @@ export interface ManagerPinVerifyResponse {
 export type UserRole = 'Admin' | 'Manager' | 'Supervisor' | 'Finance' | 'Service' | 'Bartender' | 'Cashier';
 export type UserStatus = 'active' | 'inactive' | 'on_shift';
 
+export interface AccessRuleDef {
+  id: string;
+  group: string;
+  label: string;
+  description: string;
+}
+
+export interface AccessRulesPayload {
+  roles?: UserRole[];
+  rules?: AccessRuleDef[];
+  assignments: Partial<Record<UserRole, string[]>>;
+}
+
 export interface StaffUser {
   id: string;
   name: string;
@@ -70,6 +83,12 @@ export interface ZoneLayoutShape {
   curve?: number;
 }
 
+export interface ZoneReportPrinter {
+  name?: string | null;
+  printerIp: string;
+  printerPort?: number | null;
+}
+
 export interface ZoneData {
   id: string;
   label: string;
@@ -81,6 +100,8 @@ export interface ZoneData {
   canvasWidth: number;
   canvasHeight: number;
   layout: ZoneLayoutShape[];
+  /** Null when this zone uses its receipt printer or the shared long-report printer. */
+  reportPrinter?: ZoneReportPrinter | null;
 }
 
 export interface ZonePrinter {
@@ -115,6 +136,8 @@ export interface CategoryKitchenPrinter {
   name: string;
   printerIp: string;
   printerPort: number;
+  /** [] = all zones. Missing on PUT keeps the saved list. */
+  zoneIds?: string[];
 }
 
 export interface CategoryPrintersResponse {
@@ -380,6 +403,19 @@ export interface StockReconcileResponse {
 // ── Orders ────────────────────────────────────────────────────────────────────
 export type OrderItemStatus = 'Queued' | 'In Prep' | 'Ready' | 'Served' | 'Voided';
 
+/** Inner picks on a SET order line. Null/omitted on ordinary items. */
+export interface OrderSetItem {
+  menuItemId: string;
+  name?: string;
+  khmerName?: string | null;
+  categoryId?: string;
+  categoryType?: MenuCategoryType;
+  size?: string;
+  qty: number;
+  groupNo?: number;
+  course?: MenuCourse | null;
+}
+
 export interface OrderItem {
   id: string;
   name: string;
@@ -397,6 +433,12 @@ export interface OrderItem {
   discountPercent?: number;
   /** Complimentary send or 100% discount. Catalog unitPrice stays. */
   free?: boolean;
+  /** Complimentary units when the API keeps one mixed line (0…qty). */
+  freeQty?: number;
+  /** SET composition; null for ordinary items. */
+  setItems?: OrderSetItem[] | null;
+  isSet?: boolean;
+  course?: MenuCourse | null;
   voidedByStaffId?: string;
   voidedByStaffName?: string;
   voidedAt?: string;
@@ -466,6 +508,14 @@ export interface AddOrderItemsRequest {
     notes?: string;
     /** Complimentary kitchen send. Keep catalog unitPrice; do not send 0. */
     free?: boolean;
+    /** How many of qty are FREE (0…qty). Backend splits into paid + FREE lines. */
+    freeQty?: number;
+    /** Choice-group picks for one SET (not multiplied by qty). [] when the chosen group is fixed. Omit for ordinary items. */
+    setItems?: Array<{ groupNo: number; menuItemId: string; qty: number; size?: string }>;
+    /** Required when pickOneGroup is true. Omit for all-groups SETs and ordinary items. */
+    setGroupNo?: number;
+    /** starter | main_course | dessert. none clears the default. Omit to use the menu default. */
+    course?: MenuCourse | 'none' | null;
   }>;
   /** Staff user id (e.g. u2) — NOT display name */
   staff: string;
@@ -570,9 +620,32 @@ export interface KDSTicket {
 }
 
 // ── Menu ──────────────────────────────────────────────────────────────────────
+export type MenuCourse = 'starter' | 'main_course' | 'dessert';
+
 export interface MenuItemSize {
   label: string;
   price: number;
+}
+
+/** One pickable / included item inside a SET group. */
+export interface MenuSetGroupItem {
+  menuItemId: string;
+  name?: string;
+  khmerName?: string | null;
+  categoryId?: string;
+  image?: string;
+  size?: string;
+  qty?: number;
+  available?: boolean;
+}
+
+/** SET composition. Omit choose = every item is included (fixed). */
+export interface MenuSetGroup {
+  groupNo?: number;
+  label: string;
+  choose?: number;
+  fixed?: boolean;
+  items: MenuSetGroupItem[];
 }
 
 export interface ApiMenuItem {
@@ -586,6 +659,11 @@ export interface ApiMenuItem {
   sizes: MenuItemSize[];
   popular?: boolean;
   available?: boolean;
+  isSet?: boolean;
+  setGroups?: MenuSetGroup[];
+  pickOneGroup?: boolean | null;
+  /** Default serving course. null = none. Send "none" on PUT to clear. */
+  course?: MenuCourse | 'none' | null;
 }
 
 export type MenuCategoryType = 'food' | 'drink';
@@ -625,6 +703,10 @@ export interface MenuItem {
   image?: string;
   sizes?: MenuItemSize[];
   available?: boolean;
+  isSet?: boolean;
+  setGroups?: MenuSetGroup[];
+  pickOneGroup?: boolean | null;
+  course?: MenuCourse | null;
 }
 
 // ── Payments ──────────────────────────────────────────────────────────────────
@@ -1114,6 +1196,12 @@ export interface AnalyticsSoldItemsResponse {
   foodSales?: number;
   drinkSales?: number;
   items: AnalyticsTopItem[];
+  freeItems?: AnalyticsTopItem[];
+  entQty?: number;
+  /** SET rows only. Money is only in setSales, not foodSales/drinkSales. */
+  sets?: AnalyticsTopItem[];
+  setQty?: number;
+  setSales?: number;
 }
 
 export interface AnalyticsTableTurnover {
@@ -1531,7 +1619,7 @@ export interface VenueConfig {
 
 export interface PrintLongReportRequest {
   printerName?: string;
-  printerIp: string;
+  printerIp?: string;
   printerPort?: number;
   range?: 'today' | 'yesterday' | '7d' | '30d' | 'custom';
   from?: string;
@@ -1582,12 +1670,19 @@ export interface PrintItemSummaryResponse {
   to?: string;
   range?: string;
   items?: PrintItemSummaryLine[];
+  freeItems?: PrintItemSummaryLine[];
   totalQty?: number;
   foodQty?: number;
   drinkQty?: number;
   freeQty?: number;
+  freeFoodQty?: number;
+  freeDrinkQty?: number;
   printed: boolean;
   message: string;
+  entQty?: number;
+  /** SET name + charged qty. Free sets are freeQty on the same row, not in qty. */
+  sets?: PrintItemSummaryLine[];
+  setQty?: number;
 }
 
 export interface PrinterTestResponse {
@@ -1600,13 +1695,25 @@ export interface PrinterTestResponse {
   latencyMs?: number;
 }
 
-export type AuditAction =
-  | 'ORDER_REOPEN'
-  | 'ORDER_EDIT'
-  | 'ITEM_VOID'
-  | 'ITEM_UPDATE'
-  | 'PAYMENT'
-  | 'PASSWORD_RESET';
+export type AuditAction = string;
+
+export interface AuditVoidItem {
+  id: string;
+  orderId: string;
+  orderStatus: string;
+  tableId: string;
+  tableLabel: string;
+  name: string;
+  khmerName: string | null;
+  qty: number;
+  unitPrice: number;
+  categoryType: string | null;
+  size: string | null;
+  voidedByStaffId: string | null;
+  voidedByStaffName: string | null;
+  voidedAt: string;
+  voidReason: string | null;
+}
 
 export interface AuditLog {
   id: string;
@@ -1618,17 +1725,28 @@ export interface AuditLog {
   orderId?: string | null;
   tableId?: string | null;
   tableLabel?: string | null;
-  summary: string;
+  summary?: string | null;
   beforeJson?: string | null;
   afterJson?: string | null;
+  voidItem?: AuditVoidItem | null;
 }
 
 export interface AuditLogQuery {
-  range?: 'today' | 'yesterday';
   from?: string;
   to?: string;
   timezone?: string;
   action?: AuditAction | string;
   orderId?: string;
   staffId?: string;
+  q?: string;
+  deletesOnly?: boolean;
+  page?: number;
+  pageSize?: number;
+}
+
+export interface AuditLogPage {
+  items: AuditLog[];
+  total: number;
+  page: number;
+  pageSize: number;
 }

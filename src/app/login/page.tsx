@@ -8,6 +8,7 @@ import { ShieldCheck, Coffee, CreditCard, LayoutGrid, ClipboardList, Wallet, Con
 import PinPad from '@/components/PinPad';
 import { staffApi } from '@/lib/api/client';
 import { persistLoginSession } from '@/lib/api/config';
+import { resetAuthSession } from '@/hooks/useAuthUser';
 import { registerStaffNames } from '@/lib/staffDisplay';
 import type { StaffUser, UserRole } from '@/lib/api/types';
 
@@ -22,6 +23,7 @@ const ROLE_CONFIG: Record<UserRole, { icon: React.ReactNode; color: string; bg: 
 };
 
 function saveSession(user: StaffUser) {
+  resetAuthSession();
   persistLoginSession({
     id: user.id,
     name: user.name,

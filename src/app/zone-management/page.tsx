@@ -7,7 +7,9 @@ import Link from 'next/link';
 import { Plus, Edit2, Trash2, X, CheckCircle2, Layers, Save } from 'lucide-react';
 import { zonesApi } from '@/lib/api/client';
 import { useAuthRole } from '@/hooks/useAuthUser';
+import { hasAccess } from '@/lib/accessRules';
 import type { ZoneData, CreateZoneRequest, UpdateZoneRequest } from '@/lib/api/types';
+import { toast as sonnerToast } from 'sonner';
 
 const COLOR_PRESETS = [
   '#f59e0b', '#06b6d4', '#10b981', '#a855f7',
@@ -25,13 +27,14 @@ interface ZoneFormData {
 const EMPTY_FORM: ZoneFormData = {
   label: '',
   description: '',
-  color: '#06b6d4',
-  canvasWidth: 900,
-  canvasHeight: 600,
+  color: '#3B82F6',
+  canvasWidth: 1200,
+  canvasHeight: 800,
 };
 
 export default function ZoneManagementPage() {
-  const canDelete = useAuthRole() === 'Admin';
+  const canAdminZones = hasAccess(useAuthRole(), 'zones.admin');
+  const canDelete = canAdminZones;
   const [lockOpen, setLockOpen] = useState(false);
   const [zones, setZones] = useState<ZoneData[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -71,70 +74,62 @@ export default function ZoneManagementPage() {
   };
 
   const handleSave = async () => {
-    if (!form.label.trim()) return;
-    if (editingZone) {
-      const payload: UpdateZoneRequest = {
-        label: form.label,
-        description: form.description,
-        color: form.color,
-        canvasWidth: form.canvasWidth,
-        canvasHeight: form.canvasHeight,
-      };
-      try {
-        const updated = await zonesApi.update(editingZone.id, payload);
-        setZones(prev => prev.map(z => z.id === editingZone.id ? updated : z));
-      } catch {
-        setZones(prev => prev.map(z => z.id === editingZone.id
-          ? { ...z, label: form.label, description: form.description, color: form.color, canvasWidth: form.canvasWidth, canvasHeight: form.canvasHeight }
-          : z
-        ));
-      }
-      showToast(`"${form.label}" updated`);
-    } else {
-      const payload: CreateZoneRequest = {
-        label: form.label,
-        description: form.description,
-        color: form.color,
-        canvasWidth: form.canvasWidth,
-        canvasHeight: form.canvasHeight,
-      };
-      try {
-        const created = await zonesApi.create(payload);
-        setZones(prev => [...prev, created]);
-      } catch {
-        const newZone: ZoneData = {
-          id: `zone-${Date.now()}`,
-          label: form.label,
-          description: form.description,
-          color: form.color,
-          tableCount: 0,
-          capacity: 0,
-          isActive: true,
-          canvasWidth: form.canvasWidth,
-          canvasHeight: form.canvasHeight,
-          layout: [],
-        };
-        setZones(prev => [...prev, newZone]);
-      }
-      showToast(`"${form.label}" zone created`);
+    const label = form.label.trim();
+    const description = form.description.trim() || label;
+    if (!label) {
+      sonnerToast.error('Zone name is required');
+      return;
     }
-    setDrawerOpen(false);
+    if (!canAdminZones) {
+      sonnerToast.error('Only Admin can create or edit zones');
+      return;
+    }
+    const payload: CreateZoneRequest = {
+      label,
+      description,
+      color: form.color,
+      canvasWidth: form.canvasWidth || 1200,
+      canvasHeight: form.canvasHeight || 800,
+    };
+    try {
+      if (editingZone) {
+        const update: UpdateZoneRequest = payload;
+        const updated = await zonesApi.update(editingZone.id, update);
+        setZones((prev) => prev.map((z) => (z.id === editingZone.id ? updated : z)));
+        showToast(`"${updated.label}" updated`);
+      } else {
+        const created = await zonesApi.create(payload);
+        setZones((prev) => [...prev.filter((z) => z.id !== created.id), created]);
+        showToast(`"${created.label}" zone created`);
+      }
+      setDrawerOpen(false);
+    } catch (err) {
+      sonnerToast.error(err instanceof Error && err.message.trim() ? err.message : 'Failed to save zone');
+    }
   };
 
   const handleDelete = async (id: string) => {
-    const zone = zones.find(z => z.id === id);
-    try { await zonesApi.delete(id); } catch { /* optimistic */ }
-    setZones(prev => prev.filter(z => z.id !== id));
-    setDeleteConfirm(null);
-    showToast(`"${zone?.label}" removed`);
+    const zone = zones.find((z) => z.id === id);
+    try {
+      await zonesApi.delete(id);
+      setZones((prev) => prev.filter((z) => z.id !== id));
+      setDeleteConfirm(null);
+      showToast(`"${zone?.label}" removed`);
+    } catch (err) {
+      sonnerToast.error(err instanceof Error && err.message.trim() ? err.message : 'Failed to delete zone');
+    }
   };
 
   const toggleActive = async (id: string) => {
+    if (!canAdminZones) {
+      sonnerToast.error('Only Admin can activate or hide a zone');
+      return;
+    }
     try {
       const updated = await zonesApi.toggleActive(id);
-      setZones(prev => prev.map(z => z.id === id ? updated : z));
-    } catch {
-      setZones(prev => prev.map(z => z.id === id ? { ...z, isActive: !z.isActive } : z));
+      setZones((prev) => prev.map((z) => (z.id === id ? updated : z)));
+    } catch (err) {
+      sonnerToast.error(err instanceof Error && err.message.trim() ? err.message : 'Failed to toggle zone');
     }
   };
 
@@ -174,6 +169,7 @@ export default function ZoneManagementPage() {
             >
               Back to Post Items
             </Link>
+            {canAdminZones && (
             <button
               onClick={openCreate}
               className="flex items-center gap-1.5 md:gap-2 px-3 md:px-4 py-2 rounded-xl text-xs md:text-sm font-semibold transition-all"
@@ -182,6 +178,7 @@ export default function ZoneManagementPage() {
               <Plus size={13} />
               New Zone
             </button>
+            )}
           </div>
         </div>
 
@@ -306,6 +303,7 @@ export default function ZoneManagementPage() {
           ))}
 
           {/* Add Zone Card */}
+          {canAdminZones && (
           <button
             onClick={openCreate}
             className="rounded-2xl p-5 flex flex-col items-center justify-center gap-3 transition-all hover:border-cyan-500/30 hover:bg-cyan-500/5 group"
@@ -319,6 +317,7 @@ export default function ZoneManagementPage() {
               <p className="text-xs text-muted-foreground/60 mt-1">Add a new floor section</p>
             </div>
           </button>
+          )}
         </div>
       </div>
 
@@ -369,7 +368,7 @@ export default function ZoneManagementPage() {
 
               {/* Description */}
               <div>
-                <label className="block text-xs font-semibold text-muted-foreground mb-2 uppercase tracking-wider">Description</label>
+                <label className="block text-xs font-semibold text-muted-foreground mb-2 uppercase tracking-wider">Description *</label>
                 <input
                   type="text"
                   value={form.description}
@@ -475,7 +474,9 @@ export default function ZoneManagementPage() {
               <Trash2 size={20} style={{ color: '#f43f5e' }} />
             </div>
             <h3 className="text-base font-bold text-foreground mb-2">Delete Zone?</h3>
-            <p className="text-sm text-muted-foreground mb-5">All tables in this zone will be unassigned. This cannot be undone.</p>
+            <p className="text-sm text-muted-foreground mb-5">
+              This also deletes receipt printers on the zone. If tables are still assigned, the API will block the delete.
+            </p>
             <div className="flex gap-3">
               <button onClick={() => setDeleteConfirm(null)} className="flex-1 py-2.5 rounded-xl text-sm font-semibold text-muted-foreground" style={{ background: 'var(--muted)', border: '1px solid var(--border)' }}>
                 Cancel

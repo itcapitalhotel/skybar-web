@@ -1,11 +1,12 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { Link2, Plus, Save, Tag, Trash2, Wifi } from 'lucide-react';
+import { Plus, Save, Trash2, Wifi } from 'lucide-react';
 import { toast } from 'sonner';
-import { kitchenPrintersApi, menuCategoryApi } from '@/lib/api/client';
+import { kitchenPrintersApi, menuCategoryApi, zonesApi } from '@/lib/api/client';
 import { useAuthRole } from '@/hooks/useAuthUser';
-import type { CategoryKitchenPrinter, KitchenPrinter, MenuCategory } from '@/lib/api/types';
+import { hasAccess } from '@/lib/accessRules';
+import type { CategoryKitchenPrinter, KitchenPrinter, MenuCategory, ZoneData } from '@/lib/api/types';
 import { validatePrinterEndpoint } from '@/lib/printerValidate';
 import {
   idlePingSlots,
@@ -21,9 +22,15 @@ type PrinterRow = CategoryKitchenPrinter & {
   idOwnedByCategory?: boolean;
 };
 
+function normalizeZoneIds(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.map((id) => String(id)).filter(Boolean);
+}
+
 function toRows(printers: CategoryKitchenPrinter[]): PrinterRow[] {
   return printers.map((p, i) => ({
     ...p,
+    zoneIds: normalizeZoneIds(p.zoneIds),
     rowKey: p.id ?? `loaded-${i}-${p.printerIp}`,
     idOwnedByCategory: Boolean(p.id),
   }));
@@ -47,10 +54,11 @@ function newEmptyRow(): PrinterRow {
     name: '',
     printerIp: '',
     printerPort: 9100,
+    zoneIds: [],
   };
 }
 
-function rowsToPayload(rows: PrinterRow[]): CategoryKitchenPrinter[] {
+function rowsToPayload(rows: PrinterRow[], includeZoneIds: boolean): CategoryKitchenPrinter[] {
   return rows
     .filter((r) => r.name.trim() || r.printerIp.trim())
     .map(({ rowKey: _k, idOwnedByCategory, ...rest }) => {
@@ -60,12 +68,30 @@ function rowsToPayload(rows: PrinterRow[]): CategoryKitchenPrinter[] {
         printerPort: Number(rest.printerPort) || 9100,
       };
       if (rest.id && idOwnedByCategory) out.id = rest.id;
+      if (includeZoneIds) out.zoneIds = rest.zoneIds ?? [];
       return out;
     });
 }
 
+function toggleZoneId(zoneIds: string[] | undefined, zoneId: string): string[] {
+  const current = zoneIds ?? [];
+  if (current.length === 0) return [zoneId];
+  if (current.includes(zoneId)) return current.filter((id) => id !== zoneId);
+  return [...current, zoneId];
+}
+
+function uncoveredActiveZones(rows: PrinterRow[], zones: ZoneData[]): ZoneData[] {
+  const activeRows = rows.filter((r) => r.name.trim() || r.printerIp.trim());
+  if (activeRows.length === 0) return [];
+  if (activeRows.some((r) => (r.zoneIds ?? []).length === 0)) return [];
+  const covered = new Set(activeRows.flatMap((r) => r.zoneIds ?? []));
+  return zones.filter((z) => z.isActive !== false && !covered.has(z.id));
+}
+
 export function CategoryPrinterSettings({ reloadToken }: { reloadToken: number }) {
-  const canDelete = useAuthRole() === 'Admin';
+  const printerRole = useAuthRole();
+  const canDelete = hasAccess(printerRole, 'printers.delete');
+  const canManage = hasAccess(printerRole, 'printers.manage');
   const [categories, setCategories] = useState<MenuCategory[]>([]);
   const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
   const [pickerStations, setPickerStations] = useState<KitchenPrinter[]>([]);
@@ -78,6 +104,8 @@ export function CategoryPrinterSettings({ reloadToken }: { reloadToken: number }
   const [rowPingSlots, setRowPingSlots] = useState<Record<string, PingSlot[]>>({});
   const [rowPingRunning, setRowPingRunning] = useState<Record<string, boolean>>({});
   const [rowPingDetail, setRowPingDetail] = useState<Record<string, string>>({});
+  const [zones, setZones] = useState<ZoneData[]>([]);
+  const [zonesError, setZonesError] = useState<string | null>(null);
 
   const rowPingKey = (categoryId: string, rowKey: string) => `${categoryId}:${rowKey}`;
 
@@ -123,6 +151,14 @@ export function CategoryPrinterSettings({ reloadToken }: { reloadToken: number }
   const loadInitial = useCallback(async () => {
     setInitialLoading(true);
     try {
+      try {
+        const list = await zonesApi.list();
+        setZones(list);
+        setZonesError(null);
+      } catch {
+        setZones([]);
+        setZonesError('Could not load zones. Print-for-zones is disabled — saved zone filters will not be changed.');
+      }
       const cats = await menuCategoryApi.list();
       const active = cats.filter((c) => c.isActive !== false);
       setCategories(active);
@@ -181,6 +217,15 @@ export function CategoryPrinterSettings({ reloadToken }: { reloadToken: number }
     }));
   };
 
+  const setRowZoneIds = (categoryId: string, rowKey: string, zoneIds: string[]) => {
+    setPrintersByCategory((prev) => ({
+      ...prev,
+      [categoryId]: (prev[categoryId] ?? []).map((r) =>
+        r.rowKey === rowKey ? { ...r, zoneIds } : r,
+      ),
+    }));
+  };
+
   const addRow = (categoryId: string) => {
     setPrintersByCategory((prev) => ({
       ...prev,
@@ -215,6 +260,7 @@ export function CategoryPrinterSettings({ reloadToken }: { reloadToken: number }
           name: station.name,
           printerIp: station.printerIp,
           printerPort: station.printerPort,
+          zoneIds: [],
         },
       ],
     }));
@@ -259,7 +305,7 @@ export function CategoryPrinterSettings({ reloadToken }: { reloadToken: number }
     const rows = printersByCategory[categoryId] ?? [];
     const activeRows = rows.filter((r) => r.name.trim() || r.printerIp.trim());
     for (const row of activeRows) {
-      const p = rowsToPayload([row])[0];
+      const p = rowsToPayload([row], Boolean(!zonesError))[0];
       if (!p) continue;
       const check = validatePrinterEndpoint(p.printerIp, p.printerPort);
       if (!check.ok) {
@@ -284,7 +330,7 @@ export function CategoryPrinterSettings({ reloadToken }: { reloadToken: number }
       }
       seenEndpoints.add(endpoint);
     }
-    const payload = rowsToPayload(rows);
+    const payload = rowsToPayload(rows, Boolean(!zonesError));
     setSavingCategoryId(categoryId);
     try {
       await menuCategoryApi.setPrinters(categoryId, payload);
@@ -320,24 +366,12 @@ export function CategoryPrinterSettings({ reloadToken }: { reloadToken: number }
   const categoryId = activeCat.id;
   const rows = printersByCategory[categoryId] ?? [];
   const tabLoading = loadingCategoryId === categoryId;
+  const missingZones = zonesError ? [] : uncoveredActiveZones(rows, zones);
 
   return (
     <div className="space-y-4">
-      <div className="rounded-xl border border-primary/20 bg-primary/5 p-4">
-        <div className="flex items-start gap-2">
-          <Link2 size={16} className="text-primary mt-0.5 flex-shrink-0" />
-          <div className="text-xs text-muted-foreground space-y-1">
-            <p className="text-sm font-semibold text-foreground">Kitchen printers by category</p>
-            <p>
-              Select a category, then add the printers that should receive tickets for those items.
-              Save when you are done — each category can have its own printer list.
-            </p>
-          </div>
-        </div>
-      </div>
-
-      <div className="rounded-xl border border-border overflow-hidden">
-        <div className="px-3 py-2 border-b border-border bg-muted/20 flex flex-wrap gap-1.5">
+      <div className="border border-border rounded-md overflow-hidden">
+        <div className="px-2 py-2 border-b border-border flex flex-wrap gap-1">
           {categories.map((cat) => {
             const count = (printersByCategory[cat.id] ?? []).length;
             const selected = cat.id === categoryId;
@@ -350,9 +384,9 @@ export function CategoryPrinterSettings({ reloadToken }: { reloadToken: number }
                   void loadCategoryPrinters(cat.id, true);
                 }}
                 className={[
-                  'px-3 py-1.5 rounded-lg text-xs font-medium transition-colors border',
+                  'px-2.5 py-1 rounded-md text-[13px] border',
                   selected
-                    ? 'bg-primary/15 border-primary/40 text-primary'
+                    ? 'bg-muted border-border text-foreground font-medium'
                     : 'border-transparent text-muted-foreground hover:text-foreground hover:bg-muted/40',
                 ].join(' ')}
               >
@@ -367,8 +401,7 @@ export function CategoryPrinterSettings({ reloadToken }: { reloadToken: number }
 
         <div className="p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-sm font-semibold text-foreground flex items-center gap-2">
-              <Tag size={14} className="text-purple-400" />
+            <span className="text-sm font-medium text-foreground flex items-center gap-2">
               {activeCat.icon} {activeCat.label}
               {tabLoading ? <span className="text-xs font-normal text-muted-foreground">Loading…</span> : null}
             </span>
@@ -380,7 +413,7 @@ export function CategoryPrinterSettings({ reloadToken }: { reloadToken: number }
                   applyPicker(categoryId, e.target.value);
                   e.target.value = '';
                 }}
-                className="text-xs bg-background border border-border rounded-lg px-2 py-1.5 max-w-[13rem]"
+                className="h-8 text-[13px] bg-background border border-border rounded-md px-2 max-w-[13rem]"
               >
                 <option value="">Copy existing station…</option>
                 {pickerStations.map((s) => {
@@ -394,25 +427,39 @@ export function CategoryPrinterSettings({ reloadToken }: { reloadToken: number }
                   );
                 })}
               </select>
+              {canManage ? (
               <button
                 type="button"
                 onClick={() => addRow(categoryId)}
-                className="flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs border border-border hover:bg-muted/40"
+                className="inline-flex items-center gap-1 h-8 px-3 rounded-md text-[13px] border border-border hover:bg-muted/40"
               >
                 <Plus size={12} />
                 Add row
               </button>
+              ) : null}
+              {canManage ? (
               <button
                 type="button"
                 disabled={savingCategoryId === categoryId || tabLoading}
                 onClick={() => void saveCategory(categoryId)}
-                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-primary/30 text-primary hover:bg-primary/10 disabled:opacity-50"
+                className="flex items-center gap-1.5 h-8 px-3 rounded-md text-[13px] font-medium bg-foreground text-background disabled:opacity-50"
               >
                 <Save size={12} />
                 {savingCategoryId === categoryId ? 'Saving…' : 'Save category'}
               </button>
+              ) : null}
             </div>
           </div>
+
+          {zonesError ? (
+            <p className="text-[13px] text-muted-foreground">{zonesError}</p>
+          ) : null}
+
+          {missingZones.length > 0 ? (
+            <p className="text-[13px] text-muted-foreground">
+              Nothing will print for this category in: {missingZones.map((z) => z.label).join(', ')}
+            </p>
+          ) : null}
 
           {rows.length === 0 ? (
             <p className="text-xs text-muted-foreground italic py-4 text-center">
@@ -426,7 +473,7 @@ export function CategoryPrinterSettings({ reloadToken }: { reloadToken: number }
                 const pingRunning = Boolean(rowPingRunning[pingKey]);
                 const endpointOk = validatePrinterEndpoint(row.printerIp, row.printerPort).ok;
                 return (
-                  <div key={row.rowKey} className="space-y-2 rounded-lg border border-border/60 p-3 bg-background/40">
+                  <div key={row.rowKey} className="space-y-3 border border-border rounded-md p-3">
                     <div className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_5rem_auto] gap-2 items-end">
                       <div>
                         <label className="block text-[10px] uppercase text-muted-foreground mb-1">Name</label>
@@ -464,6 +511,59 @@ export function CategoryPrinterSettings({ reloadToken }: { reloadToken: number }
                           <Trash2 size={14} />
                         </button>
                       )}
+                    </div>
+                    <div>
+                      <p className="block text-[10px] uppercase text-muted-foreground mb-1.5">Print for zones</p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {(() => {
+                          const selected = row.zoneIds ?? [];
+                          const allZones = selected.length === 0;
+                          const chipBase = 'px-2.5 py-1.5 rounded-md text-[13px] border disabled:opacity-50 disabled:cursor-not-allowed';
+                          const onChip = 'bg-muted border-border text-foreground';
+                          const offChip = 'border-border text-muted-foreground hover:text-foreground hover:bg-muted/40';
+                          const knownIds = new Set(zones.map((z) => z.id));
+                          const orphans = selected.filter((id) => !knownIds.has(id));
+                          return (
+                            <>
+                              <button
+                                type="button"
+                                disabled={Boolean(zonesError)}
+                                onClick={() => setRowZoneIds(categoryId, row.rowKey, [])}
+                                className={`${chipBase} ${allZones ? onChip : offChip}`}
+                              >
+                                All zones
+                              </button>
+                              {zones.map((z) => {
+                                const on = selected.includes(z.id);
+                                return (
+                                  <button
+                                    key={z.id}
+                                    type="button"
+                                    disabled={Boolean(zonesError)}
+                                    onClick={() => setRowZoneIds(categoryId, row.rowKey, toggleZoneId(row.zoneIds, z.id))}
+                                    className={`${chipBase} ${on ? onChip : offChip}`}
+                                  >
+                                    {z.label}
+                                    {z.isActive === false ? ' (off)' : ''}
+                                  </button>
+                                );
+                              })}
+                              {orphans.map((id) => (
+                                <button
+                                  key={id}
+                                  type="button"
+                                  disabled={Boolean(zonesError)}
+                                  onClick={() => setRowZoneIds(categoryId, row.rowKey, toggleZoneId(row.zoneIds, id))}
+                                  className={`${chipBase} ${onChip}`}
+                                  title={id}
+                                >
+                                  Unknown zone
+                                </button>
+                              ))}
+                            </>
+                          );
+                        })()}
+                      </div>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
                       <button

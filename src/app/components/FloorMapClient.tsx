@@ -4,7 +4,7 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import dynamic from 'next/dynamic';
 import TopNav from '@/components/TopNav';
 import { useAuthRole } from '@/hooks/useAuthUser';
-import { isManagerLevel } from '@/lib/navRoles';
+import { hasAccess } from '@/lib/accessRules';
 import EditTablePanel from './EditTablePanel';
 import FloorCanvas from './FloorCanvas';
 import OrderPanel from './OrderPanel';
@@ -27,6 +27,8 @@ import { applyBookingStatus, localDateString } from '@/lib/bookingTableStatus';
 import { ensureStaffNameCache, getStaffIdForOrder } from '@/lib/staffDisplay';
 import { findZone } from '@/lib/zoneResolve';
 import { displayTableLabel } from '@/lib/tableLabels';
+import { addItemFreePayload } from '@/lib/orderFree';
+import { courseRequestValue } from '@/lib/menuCourse';
 import { LayoutGrid, Plus, PenLine, Map as MapIcon, Users, Layers, RefreshCw, ChevronUp, X } from 'lucide-react';
 import Link from 'next/link';
 import { toast } from 'sonner';
@@ -172,7 +174,7 @@ export default function FloorMapClient() {
   const [guestInfoNote, setGuestInfoNote] = useState('');
   const [addGuestsOpen, setAddGuestsOpen] = useState(false);
   const openedFromBookingRef = React.useRef(false);
-  const [pendingGuestCount, setPendingGuestCount] = useState<number>(0);
+  const [pendingGuestCount, setPendingGuestCount] = useState<number | null>(null);
   const [tableNote, setTableNote] = useState<string>('');
   const [tableOrderNotes, setTableOrderNotes] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
@@ -324,7 +326,7 @@ export default function FloorMapClient() {
   }, [zoneCatalog]);
 
   const syncTableGuestCount = useCallback((tableId: string, guestCount: number) => {
-    if (!Number.isFinite(guestCount) || guestCount < 1) return;
+    if (!Number.isFinite(guestCount) || guestCount < 0) return;
     setTables(prev => {
       let changed = false;
       const next = prev.map(t => {
@@ -348,7 +350,7 @@ export default function FloorMapClient() {
         setTableOrderIds(prev => ({ ...prev, [tableId]: order.orderId! }));
       }
       const guestCount = order.guestCount;
-      if (guestCount != null && guestCount > 0) {
+      if (guestCount != null && guestCount >= 0) {
         syncTableGuestCount(tableId, guestCount);
       }
       const bookingPatch = {
@@ -504,7 +506,7 @@ export default function FloorMapClient() {
     const poll = () => {
       if (document.hidden || pollBusyRef.current) return;
       pollBusyRef.current = true;
-      void Promise.all([fetchTables({ silent: true }), fetchBookings()]).finally(() => {
+      void Promise.all([fetchTables({ silent: true }), fetchBookings(), fetchZones()]).finally(() => {
         pollBusyRef.current = false;
       });
     };
@@ -569,14 +571,12 @@ export default function FloorMapClient() {
     calcOrderTotal(currentItems),
     venueRates,
   );
-  const currentTotal = (() => {
-    if (!selectedTable) return 0;
-    const fromApi = tableOrderTotals[selectedTable.id];
-    if (fromApi != null && Number.isFinite(fromApi)) return fromApi;
-    return currentBill.total;
-  })();
+  const currentTotal = currentBill.total;
 
   const handleVoidItem = async (itemId: string, reason: string) => {
+    if (!hasAccess(role, 'pos.void')) {
+      throw new Error('Void is not allowed');
+    }
     if (!selectedTable) return;
     const tableId = selectedTable.id;
     const staff = getStaffIdForOrder();
@@ -600,6 +600,9 @@ export default function FloorMapClient() {
   };
 
   const handleIncreaseItem = async (item: OrderItem, addQty: number) => {
+    if (!hasAccess(role, 'pos.send_items')) {
+      throw new Error('Send items is not allowed');
+    }
     if (!selectedTable) return;
     const tableId = selectedTable.id;
     const qty = Math.floor(addQty);
@@ -632,7 +635,21 @@ export default function FloorMapClient() {
         ...(item.categoryId ? { categoryId: item.categoryId } : {}),
         ...(item.size ? { size: item.size } : {}),
         ...(item.notes?.trim() ? { note: item.notes.trim() } : {}),
-        ...(item.free || Number(item.discountPercent) >= 100 ? { free: true } : {}),
+        ...addItemFreePayload(qty, {
+          free: item.free || Number(item.discountPercent) >= 100,
+        }),
+        ...(item.isSet || item.setItems?.length
+          ? {
+              setItems: (item.setItems ?? []).map((pick) => ({
+                groupNo: pick.groupNo ?? 1,
+                menuItemId: pick.menuItemId,
+                qty: pick.qty,
+                ...(pick.size ? { size: pick.size } : {}),
+              })),
+              ...(item.setGroupNo != null ? { setGroupNo: item.setGroupNo } : {}),
+            }
+          : {}),
+        ...(courseRequestValue(item.course) ? { course: courseRequestValue(item.course) } : {}),
       }],
     });
     if (result.orderId) {
@@ -649,6 +666,9 @@ export default function FloorMapClient() {
   };
 
   const handleDecreaseItem = async (itemId: string, qty: number, reason: string) => {
+    if (!hasAccess(role, 'pos.void')) {
+      throw new Error('Void is not allowed');
+    }
     if (!selectedTable) return;
     const tableId = selectedTable.id;
     const staff = getStaffIdForOrder();
@@ -671,6 +691,9 @@ export default function FloorMapClient() {
   };
 
   const handleUpdateItemNote = async (itemId: string, qty: number, notes: string) => {
+    if (!hasAccess(role, 'pos.update_item')) {
+      throw new Error('Update item is not allowed');
+    }
     if (!selectedTable) return;
     const tableId = selectedTable.id;
     if (!itemId || itemId.startsWith('item-')) {
@@ -681,6 +704,10 @@ export default function FloorMapClient() {
   };
 
   const handleClearTable = async () => {
+    if (!hasAccess(role, 'pos.clear_order')) {
+      toast.error('Clear table is not allowed');
+      return;
+    }
     if (!selectedTable) return;
     const tableId = selectedTable.id;
     const hasOrder = (tableOrders[tableId] ?? []).some((item) => item.status !== 'Voided');
@@ -733,12 +760,16 @@ export default function FloorMapClient() {
   };
 
   const resolveGuestCountForTable = (tableId: string): number => {
-    if (pendingGuestCount > 0) return pendingGuestCount;
+    if (pendingGuestCount != null) return pendingGuestCount;
     const t = tables.find(tbl => tbl.id === tableId) ?? (selectedTable?.id === tableId ? selectedTable : null);
-    return Math.max(1, t?.guests ?? 1);
+    if (t?.guests != null && Number.isFinite(t.guests)) return Math.max(0, t.guests);
+    return 1;
   };
 
   const handleAddItemsToTable = async (tableId: string, newItems: OrderItem[], orderNote?: string) => {
+    if (!hasAccess(role, 'pos.send_items')) {
+      throw new Error('Send items is not allowed');
+    }
     const staffId = getStaffIdForOrder();
     if (!staffId) {
       throw new Error('Sign in again to send the order');
@@ -767,7 +798,19 @@ export default function FloorMapClient() {
             categoryId: i.categoryId,
             size: i.size,
             ...(lineNote ? { note: lineNote } : {}),
-            ...(i.free ? { free: true } : {}),
+            ...addItemFreePayload(i.qty, { free: i.free, freeQty: i.freeQty }),
+            ...(i.isSet
+              ? {
+                  setItems: (i.setItems ?? []).map((pick) => ({
+                    groupNo: pick.groupNo ?? 1,
+                    menuItemId: pick.menuItemId,
+                    qty: pick.qty,
+                    ...(pick.size ? { size: pick.size } : {}),
+                  })),
+                  ...(i.setGroupNo != null ? { setGroupNo: i.setGroupNo } : {}),
+                }
+              : {}),
+            ...(courseRequestValue(i.course) ? { course: courseRequestValue(i.course) } : {}),
           };
         }),
       });
@@ -787,7 +830,7 @@ export default function FloorMapClient() {
           [tableId]: [...(prev[tableId] ?? []).filter(i => i.id && !i.id.startsWith('item-')), ...saved],
         }));
       }
-      if (result.guestCount != null && result.guestCount > 0) {
+      if (result.guestCount != null && result.guestCount >= 0) {
         syncTableGuestCount(tableId, result.guestCount);
       }
       const jobs = result.kitchenPrintJobs ?? result.categoryPrintJobs;
@@ -810,10 +853,10 @@ export default function FloorMapClient() {
       return t;
     }));
     const t = tables.find(tbl => tbl.id === tableId);
-    if (t) setSelectedTable({ ...t, status: 'occupied', guests: pendingGuestCount || t.guests || 1 });
+    if (t) setSelectedTable({ ...t, status: 'occupied', guests: pendingGuestCount ?? t.guests ?? 0 });
     setMenuTable(null);
     setMenuShowAll(false);
-    setPendingGuestCount(0);
+    setPendingGuestCount(null);
   };
 
   const handleOpenMenu = (table: TableData) => {
@@ -855,7 +898,7 @@ export default function FloorMapClient() {
 
   const handleAddGuestsConfirm = (guestCount: number) => {
     if (!selectedTable) return;
-    const next = Math.max(1, guestCount);
+    const next = Math.max(0, guestCount);
     const tableId = selectedTable.id;
     setPendingGuestCount(next);
     syncTableGuestCount(tableId, next);
@@ -984,7 +1027,7 @@ export default function FloorMapClient() {
 
   const handleSelectTable = (table: TableData | null) => {
     setSelectedTable(table);
-    if (!table || window.innerWidth >= 1024) return;
+    if (!table || window.innerWidth >= 640) return;
     if (editMode || table.status === 'occupied' || table.status === 'bill') {
       setOrderSheetOpen(true);
     }
@@ -1130,7 +1173,7 @@ export default function FloorMapClient() {
           {editMode ? 'Edit table' : 'Check'}
         </span>
         {!editMode && (
-          <div className="flex items-center gap-2">
+          <div className="flex min-w-0 flex-wrap items-center justify-end gap-2">
             {selectedTable && (
               <span className="text-xs text-muted-foreground">{currentItems.length} items</span>
             )}
@@ -1211,7 +1254,7 @@ export default function FloorMapClient() {
         </div>
       )}
 
-      <div className="mx-auto flex min-h-0 w-full max-w-screen-2xl flex-1 flex-col gap-3 overflow-hidden px-3 pb-24 pt-3 md:gap-4 md:px-4 md:pt-4 lg:px-6 lg:pb-4 xl:px-8">
+      <div className="mx-auto flex min-h-0 w-full max-w-screen-2xl flex-1 flex-col gap-2 overflow-hidden px-3 pb-[max(6.5rem,env(safe-area-inset-bottom))] pt-2 sm:gap-4 sm:px-4 sm:pt-4 sm:pb-4 lg:px-6 xl:px-8">
         {/* Quick Stats Bar */}
         <div className="flex items-center gap-2 md:gap-3 flex-wrap">
           <div className="flex items-center gap-1.5 px-2 py-1.5 rounded-lg bg-muted/30 border border-border">
@@ -1247,10 +1290,10 @@ export default function FloorMapClient() {
           </div>
 
           {/* Admin controls */}
-          {isManagerLevel(role) && (
+          {hasAccess(role, 'pos.edit_floor') && (
             <div className="ml-auto flex gap-1.5 md:gap-2 flex-wrap">
               <button
-                onClick={() => { fetchTables(); fetchBookings(); }}
+                onClick={() => { fetchTables(); fetchBookings(); fetchZones(); }}
                 disabled={loading}
                 className="flex items-center gap-1.5 px-2.5 md:px-3 py-2 rounded-xl bg-muted/50 border border-border text-muted-foreground hover:text-foreground transition-all text-xs font-medium disabled:opacity-50"
                 title="Refresh tables"
@@ -1272,7 +1315,7 @@ export default function FloorMapClient() {
                 <PenLine size={13} />
                 <span className="hidden sm:inline">{editMode ? 'Editing' : 'Edit Floor'}</span>
               </button>
-              {editMode && (
+              {editMode && hasAccess(role, 'pos.add_table') && (
                 <button
                   onClick={() => setNewTableOpen(true)}
                   className="flex items-center gap-1.5 px-2.5 md:px-3 py-2 rounded-xl bg-primary/15 border border-primary/40 text-primary text-xs font-medium hover:bg-primary/20 transition-all"
@@ -1280,21 +1323,21 @@ export default function FloorMapClient() {
                   <Plus size={13} /> <span className="hidden sm:inline">Add Table</span>
                 </button>
               )}
-              {role === 'Admin' && (
-                <>
+              {hasAccess(role, 'nav.staff') && (
                   <Link
                     href="/user-management"
                     className="flex items-center gap-1.5 px-2.5 md:px-3 py-2 rounded-xl bg-violet-500/10 border border-violet-500/30 text-violet-400 text-xs font-medium hover:bg-violet-500/20 transition-all"
                   >
                     <Users size={13} /> <span className="hidden sm:inline">Users</span>
                   </Link>
+              )}
+              {hasAccess(role, 'nav.zones') && (
                   <Link
                     href="/zone-management"
                     className="flex items-center gap-1.5 px-2.5 md:px-3 py-2 rounded-xl bg-cyan-500/10 border border-cyan-500/30 text-cyan-400 text-xs font-medium hover:bg-cyan-500/20 transition-all"
                   >
                     <Layers size={13} /> <span className="hidden sm:inline">Zones</span>
                   </Link>
-                </>
               )}
             </div>
           )}
@@ -1325,7 +1368,7 @@ export default function FloorMapClient() {
             </span>
           </div>
         ) : (
-          <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-emerald-500/5 border border-emerald-500/15">
+          <div className="hidden sm:flex items-center gap-2 px-3 py-2 rounded-lg bg-emerald-500/5 border border-emerald-500/15">
             <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse flex-shrink-0" />
             <span className="text-xs text-emerald-800 dark:text-emerald-300">
               Tap a <strong>green (free)</strong> table to open the menu · Tap an <strong>occupied</strong> table to view its order
@@ -1333,7 +1376,7 @@ export default function FloorMapClient() {
           </div>
         )}
 
-        <div className="flex min-h-0 flex-1 flex-col gap-3 md:gap-4 lg:flex-row">
+        <div className="flex min-h-0 flex-1 flex-col gap-3 md:gap-4 sm:flex-row">
           <div className="glass-card flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-border">
             <FloorCanvas
               tables={displayTables}
@@ -1352,18 +1395,18 @@ export default function FloorMapClient() {
             />
           </div>
 
-          <div className="glass-card hidden min-h-0 w-80 flex-shrink-0 flex-col self-stretch overflow-hidden rounded-2xl border border-border lg:flex xl:w-96">
+          <div className="glass-card hidden min-h-0 w-72 flex-shrink-0 flex-col self-stretch overflow-hidden rounded-2xl border border-border sm:flex lg:w-80 xl:w-96">
             {renderOrderChrome()}
           </div>
         </div>
       </div>
 
       {!orderSheetOpen && (
-        <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] lg:hidden">
+        <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:hidden">
           <button
             type="button"
             onClick={() => setOrderSheetOpen(true)}
-            className="pointer-events-auto flex w-full items-center gap-3 rounded-2xl border border-border bg-card px-4 py-3 text-left shadow-lg"
+            className="pointer-events-auto flex min-h-14 w-full items-center gap-3 rounded-2xl border border-border bg-card px-4 py-3 text-left shadow-lg"
           >
             <span className="min-w-0 flex-1">
               <span className="block truncate text-sm font-semibold text-foreground">
@@ -1384,14 +1427,14 @@ export default function FloorMapClient() {
       )}
 
       {orderSheetOpen && (
-        <div className="fixed inset-x-0 bottom-0 top-14 z-30 flex flex-col justify-end lg:hidden">
+        <div className="fixed inset-x-0 bottom-0 top-14 z-30 flex flex-col justify-end sm:hidden">
           <button
             type="button"
             className="absolute inset-0 bg-black/45"
             aria-label="Close order"
             onClick={() => setOrderSheetOpen(false)}
           />
-          <div className="relative flex h-[min(92%,44rem)] max-h-full min-h-0 flex-col overflow-hidden rounded-t-2xl border border-border bg-card shadow-2xl">
+          <div className="relative flex h-[min(94dvh,44rem)] max-h-full min-h-0 flex-col overflow-hidden rounded-t-2xl border border-border bg-card pb-[env(safe-area-inset-bottom)] shadow-2xl">
             <div className="flex items-center justify-between border-b border-border px-4 py-2">
               <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                 {editMode ? 'Edit table' : 'Order'}
@@ -1427,7 +1470,7 @@ export default function FloorMapClient() {
       {guestInfoTable && (
         <GuestInfoModal
           table={guestInfoTable}
-          zones={zoneCatalog}
+          zones={zoneCatalog.filter((z) => z.isActive)}
           initialGuests={guestInfoTable.guests}
           initialNote={guestInfoNote}
           guestName={guestInfoName}
@@ -1440,8 +1483,8 @@ export default function FloorMapClient() {
         <GuestInfoModal
           table={selectedTable}
           variant="add-guests"
-          zones={zoneCatalog}
-          initialGuests={Math.max(1, selectedTable.guests)}
+          zones={zoneCatalog.filter((z) => z.isActive)}
+          initialGuests={Math.max(0, selectedTable.guests)}
           onClose={() => setAddGuestsOpen(false)}
           onConfirm={(guestCount) => handleAddGuestsConfirm(guestCount)}
         />
@@ -1487,7 +1530,7 @@ export default function FloorMapClient() {
             vat={currentBill.vat}
             tableId={selectedTable.id}
             tableLabel={selectedTable.label}
-            guestCount={Math.max(1, selectedTable.guests ?? 1)}
+            guestCount={Math.max(0, selectedTable.guests ?? 0)}
             guestName={selectedTable.guestName}
             depositAmount={selectedTable.depositAmount ?? 0}
             depositMethod={selectedTable.depositMethod}
@@ -1500,6 +1543,7 @@ export default function FloorMapClient() {
                 status: i.status,
                 categoryType: i.categoryType,
                 free: i.free,
+                freeQty: i.freeQty,
                 discountPercent: i.discountPercent,
               }))}
           />
@@ -1516,14 +1560,15 @@ export default function FloorMapClient() {
               menuItemId: i.menuItemId,
               size: i.size,
               notes: i.notes,
+              course: i.course && i.course !== 'none' ? i.course : undefined,
             }))}
             total={currentTotal}
             tableId={selectedTable.id}
             tableLabel={selectedTable.label}
-            guestCount={Math.max(1, selectedTable.guests ?? 1)}
+            guestCount={Math.max(0, selectedTable.guests ?? 0)}
             depositAmount={selectedTable.depositAmount ?? 0}
             tables={tables}
-            zones={zoneCatalog}
+            zones={zoneCatalog.filter((z) => z.isActive)}
             onSplitComplete={(created) => void handleSplitComplete(created)}
             onItemsMoved={(targetId) => {
               void (async () => {
@@ -1546,7 +1591,7 @@ export default function FloorMapClient() {
             onClose={() => setTransferOpen(false)}
             sourceTable={selectedTable}
             tables={tables}
-            zones={zoneCatalog}
+            zones={zoneCatalog.filter((z) => z.isActive)}
             onTransferred={targetId => void handleTableTransferred(targetId)}
           />
           )}

@@ -10,6 +10,8 @@ import {
 } from 'lucide-react';
 import { shiftApi, stockApi } from '@/lib/api/client';
 import { getAuthUser } from '@/lib/api/config';
+import { useAuthRole } from '@/hooks/useAuthUser';
+import { hasAccess } from '@/lib/accessRules';
 import type { StockHistoryEntry, StockItem } from '@/lib/api/types';
 import Icon from '@/components/ui/AppIcon';
 
@@ -451,6 +453,9 @@ function ReconciliationModal({ stock, onClose, onSubmit }: {
 
 // ─── Main Page ────────────────────────────────────────────────────────────────
 export default function StockManagementPage() {
+  const stockRole = useAuthRole();
+  const canCount = hasAccess(stockRole, 'stock.count');
+  const canManageStock = hasAccess(stockRole, 'stock.manage');
   const [lockOpen, setLockOpen] = useState(false);
   const [stock, setStock] = useState<StockItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -603,6 +608,8 @@ export default function StockManagementPage() {
                 Reset ({draftCount})
               </button>
             )}
+            {canManageStock ? (
+            <>
             <button
               onClick={() => setBulkMode(v => !v)}
               className={`flex items-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-medium transition-all ${bulkMode ? 'bg-primary/15 border-primary/40 text-primary' : 'border-border text-muted-foreground hover:text-foreground hover:bg-muted/40'}`}
@@ -616,6 +623,9 @@ export default function StockManagementPage() {
                 Save All ({draftCount})
               </button>
             )}
+            </>
+            ) : null}
+            {canCount ? (
             <button
               onClick={() => setShowReconciliation(true)}
               className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-cyan-500/15 border border-cyan-500/30 text-cyan-400 text-xs font-semibold hover:bg-cyan-500/25 transition-all"
@@ -623,6 +633,7 @@ export default function StockManagementPage() {
               <ClipboardList size={13} />
               End-of-Shift Reconciliation
             </button>
+            ) : null}
           </div>
         </div>
 

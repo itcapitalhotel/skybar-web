@@ -3,19 +3,27 @@
 import React, { useState } from 'react';
 import { X, Merge, Check, ChevronRight, Users, DollarSign, AlertCircle } from 'lucide-react';
 import { toast } from 'sonner';
-import { TableData, OrderItem } from '@/app/components/floorData';
+import { TableData, OrderItem, calcOrderTotal, displayTableOrderTotal } from '@/app/components/floorData';
 import { tablesApi } from '@/lib/api/client';
-import { venueGrossMultiplier } from '@/lib/venueRates';
+import { applyVenueRates, DEFAULT_VENUE_RATES, type VenueRates } from '@/lib/venueRates';
 
 interface MergeTablesModalProps {
   isOpen: boolean;
   onClose: () => void;
   tables: TableData[];
   tableOrders: Record<string, OrderItem[]>;
+  rates?: VenueRates;
   onMerged?: () => void | Promise<void>;
 }
 
-export default function MergeTablesModal({ isOpen, onClose, tables, tableOrders, onMerged }: MergeTablesModalProps) {
+export default function MergeTablesModal({
+  isOpen,
+  onClose,
+  tables,
+  tableOrders,
+  rates = DEFAULT_VENUE_RATES,
+  onMerged,
+}: MergeTablesModalProps) {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [primaryId, setPrimaryId] = useState<string | null>(null);
   const [step, setStep] = useState<'select' | 'review'>('select');
@@ -44,7 +52,7 @@ export default function MergeTablesModal({ isOpen, onClose, tables, tableOrders,
       .map(i => ({ ...i, sourceLabel: tbl?.label ?? tid }));
   });
 
-  const mergedTotal = allMergedItems.reduce((a, i) => a + i.unitPrice * i.qty, 0) * venueGrossMultiplier();
+  const mergedTotal = applyVenueRates(calcOrderTotal(allMergedItems), rates).total;
   const totalGuests = selectedTables.reduce((a, t) => a + t.guests, 0);
 
   const handleConfirm = async () => {
@@ -156,7 +164,7 @@ export default function MergeTablesModal({ isOpen, onClose, tables, tableOrders,
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                   {tables.map(t => {
                     const items = (tableOrders[t.id] || []).filter(i => i.status !== 'Voided');
-                    const total = items.reduce((a, i) => a + i.unitPrice * i.qty, 0) * venueGrossMultiplier();
+                    const total = displayTableOrderTotal(t, items, undefined, rates);
                     const isSelected = selectedIds.includes(t.id);
                     const isPrimary = primaryId === t.id;
 

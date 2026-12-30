@@ -1,6 +1,6 @@
 /** Helpers for POST /payments/split — each split needs disjoint non-empty itemIds. */
 
-import { venueGrossMultiplier } from '@/lib/venueRates';
+import { applyVenueRates, DEFAULT_VENUE_RATES, venueGrossMultiplier, type VenueRates } from '@/lib/venueRates';
 
 export interface SplitLineItem {
   id: string;
@@ -49,8 +49,6 @@ export function lineSubtotal(item: SplitLineItem): number {
   return item.price * item.qty;
 }
 
-const TAX_MULTIPLIER = venueGrossMultiplier();
-
 /** Greedy partition by line value into N disjoint groups. */
 export function partitionItemsEvenly(items: SplitLineItem[], guestCount: number): string[][] {
   if (guestCount < 1 || items.length === 0) return [];
@@ -72,9 +70,13 @@ export function partitionItemsEvenly(items: SplitLineItem[], guestCount: number)
 }
 
 /** Assign items to guests to approximate per-guest amount targets (amounts include tax). */
-export function partitionItemsByAmounts(items: SplitLineItem[], amountTargets: number[]): string[][] {
+export function partitionItemsByAmounts(
+  items: SplitLineItem[],
+  amountTargets: number[],
+  rates: VenueRates = DEFAULT_VENUE_RATES,
+): string[][] {
   if (items.length === 0 || amountTargets.length === 0) return [];
-  const remaining = amountTargets.map(a => Math.max(0, a / TAX_MULTIPLIER));
+  const remaining = amountTargets.map(a => Math.max(0, a / venueGrossMultiplier(rates)));
   const groups: string[][] = amountTargets.map(() => []);
   const sorted = [...items].sort((a, b) => lineSubtotal(b) - lineSubtotal(a));
   for (const item of sorted) {
@@ -123,6 +125,6 @@ export function subtotalForItemIds(items: SplitLineItem[], ids: string[]): numbe
   return items.filter(it => set.has(it.id)).reduce((a, it) => a + lineSubtotal(it), 0);
 }
 
-export function amountWithTax(subtotal: number): number {
-  return Math.round(subtotal * TAX_MULTIPLIER * 100) / 100;
+export function amountWithTax(subtotal: number, rates: VenueRates = DEFAULT_VENUE_RATES): number {
+  return applyVenueRates(subtotal, rates).total;
 }

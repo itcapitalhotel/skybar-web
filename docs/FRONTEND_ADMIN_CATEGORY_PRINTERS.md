@@ -31,7 +31,8 @@ Authorization: Bearer <JWT>
       "id": "station-uuid",
       "name": "Bar",
       "printerIp": "172.20.15.157",
-      "printerPort": 9100
+      "printerPort": 9100,
+      "zoneIds": []
     }
   ]
 }
@@ -61,7 +62,7 @@ Content-Type: application/json
 
 {
   "printers": [
-    { "name": "Bar", "printerIp": "172.20.15.157", "printerPort": 9100 }
+    { "name": "Bar", "printerIp": "172.20.15.157", "printerPort": 9100, "zoneIds": [] }
   ]
 }
 ```
@@ -77,6 +78,7 @@ Rules:
 - `{categoryId}` = selected tab id.
 - Send `"printers": []` to clear this category only.
 - Include **`id`** only for rows returned by **this** category’s GET.
+- Always send **`zoneIds`**. `[]` = all zones. Specific ids = print only for those zones. Load zones with `GET /api/zones` (include inactive, mark “(off)”). One row per IP+port; extra zones = extra chips, not extra rows.
 
 ---
 

@@ -6,6 +6,7 @@ import LockModal from '@/components/LockModal';
 import { Bell, CheckCircle2, CalendarClock, Info, Package, ShoppingBag, Clock, Trash2, CheckCheck, Filter, X } from 'lucide-react';
 import { notificationsApi } from '@/lib/api/client';
 import { useAuthRole } from '@/hooks/useAuthUser';
+import { hasAccess } from '@/lib/accessRules';
 import type { AppNotification, NotificationType, NotificationPriority } from '@/lib/api/types';
 
 
@@ -68,7 +69,9 @@ function normalizeNotification(raw: AppNotification): AppNotification {
 }
 
 export default function NotificationsPage() {
-  const canDelete = useAuthRole() === 'Admin';
+  const notifyRole = useAuthRole();
+  const canSend = hasAccess(notifyRole, 'notifications.send');
+  const canDelete = canSend;
   const [lockOpen, setLockOpen] = useState(false);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);

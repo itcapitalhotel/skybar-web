@@ -10,6 +10,8 @@ import type {
 } from './types';
 import { visibleTableLabel } from '@/lib/tableName';
 import { parseFreeFields } from '@/lib/orderFree';
+import { parseOrderSetItems } from '@/lib/menuSet';
+import { parseMenuCourse } from '@/lib/menuCourse';
 
 function str(v: unknown): string | undefined {
   if (v == null) return undefined;
@@ -97,10 +99,17 @@ function mapItems(raw: unknown): OrderItem[] {
       discountAmount: freeFields.discountAmount,
       discountPercent: freeFields.discountPercent,
       free: freeFields.free,
+      freeQty: (() => {
+        const n = num(o.freeQty ?? o.free_qty ?? o.complimentaryQty ?? o.complimentary_qty);
+        return n != null && n > 0 ? n : undefined;
+      })(),
       voidedByStaffId: str(o.voidedByStaffId ?? o.voided_by_staff_id),
       voidedByStaffName: str(o.voidedByStaffName ?? o.voided_by_staff_name),
       voidedAt: str(o.voidedAt ?? o.voided_at),
       voidReason: str(o.voidReason ?? o.void_reason),
+      setItems: parseOrderSetItems(o.setItems ?? o.set_items),
+      isSet: o.isSet === true || o.is_set === true,
+      course: parseMenuCourse(o.course),
     };
   });
 }

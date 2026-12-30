@@ -14,6 +14,7 @@ import { DEPOSIT_METHODS, parseDepositAmount } from '@/lib/bookingDeposit';
 import { localDateString, tableHasUpcomingBooking } from '@/lib/bookingTableStatus';
 import { findZone } from '@/lib/zoneResolve';
 import { useAuthRole } from '@/hooks/useAuthUser';
+import { hasAccess } from '@/lib/accessRules';
 
 const INITIAL_BOOKINGS: Booking[] = [];
 
@@ -52,7 +53,8 @@ const STATUS_LABEL: Record<BookingStatus, string> = {
 export default function TableBookingsPage() {
   const router = useRouter();
   const role = useAuthRole();
-  const canDelete = role === 'Admin';
+  const canDelete = hasAccess(role, 'bookings.delete');
+  const canWrite = hasAccess(role, 'bookings.write');
   const { fireBookingReminder } = useBookingReminder();
   const [isLocked, setIsLocked] = useState(false);
   const [bookings, setBookings] = useState<Booking[]>(INITIAL_BOOKINGS);
@@ -350,6 +352,7 @@ export default function TableBookingsPage() {
               <p className="text-xs md:text-sm text-muted-foreground">{upcomingCount} upcoming · {seatedCount} seated · {dateLabel}</p>
             </div>
           </div>
+          {canWrite ? (
           <button
             onClick={openCreate}
             className="flex items-center gap-1.5 px-3 md:px-4 py-2 rounded-lg bg-primary text-primary-foreground text-sm font-medium hover:opacity-90 transition-all"
@@ -357,6 +360,7 @@ export default function TableBookingsPage() {
             <Plus size={15} />
             <span className="hidden sm:inline">New </span>Booking
           </button>
+          ) : null}
         </div>
 
         {/* Stats Row */}
@@ -520,7 +524,7 @@ export default function TableBookingsPage() {
                           </button>
                         </>
                       )}
-                      {booking.status !== 'cancelled' && (
+                      {canWrite && booking.status !== 'cancelled' && (
                         <button
                           onClick={() => handleCancel(booking.id)}
                           className="px-2.5 py-1.5 rounded-lg bg-rose-500/10 border border-rose-500/20 text-rose-400 text-xs font-medium hover:bg-rose-500/20 transition-all"
@@ -528,12 +532,14 @@ export default function TableBookingsPage() {
                           Cancel
                         </button>
                       )}
+                      {canWrite ? (
                       <button
                         onClick={() => openEdit(booking)}
                         className="p-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-all"
                       >
                         <Edit3 size={14} />
                       </button>
+                      ) : null}
                       {canDelete && (deleteConfirm === booking.id ? (
                         <div className="flex items-center gap-1">
                           <button onClick={() => handleDelete(booking.id)} className="px-2 py-1 rounded text-xs bg-rose-500 text-white font-medium">Confirm</button>

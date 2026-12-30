@@ -697,13 +697,35 @@ function ZonePage({
       zoomAt(rect.left + rect.width / 2, rect.top + rect.height / 2, gestureBase * scale);
     };
 
+    let pinchStart = 0;
+    let pinchZoom = 1;
+    const touchDistance = (touches: TouchList) =>
+      Math.hypot(touches[0].clientX - touches[1].clientX, touches[0].clientY - touches[1].clientY);
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length !== 2) return;
+      pinchStart = touchDistance(e.touches);
+      pinchZoom = zoomRef.current;
+    };
+    const onTouchMove = (e: TouchEvent) => {
+      if (e.touches.length !== 2 || pinchStart <= 0) return;
+      e.preventDefault();
+      const rect = el.getBoundingClientRect();
+      const midX = (e.touches[0].clientX + e.touches[1].clientX) / 2;
+      const midY = (e.touches[0].clientY + e.touches[1].clientY) / 2;
+      zoomAt(midX || rect.left + rect.width / 2, midY || rect.top + rect.height / 2, pinchZoom * (touchDistance(e.touches) / pinchStart));
+    };
+
     el.addEventListener('wheel', onWheel, { passive: false });
     el.addEventListener('gesturestart', onGestureStart, { passive: false });
     el.addEventListener('gesturechange', onGestureChange, { passive: false });
+    el.addEventListener('touchstart', onTouchStart, { passive: true });
+    el.addEventListener('touchmove', onTouchMove, { passive: false });
     return () => {
       el.removeEventListener('wheel', onWheel);
       el.removeEventListener('gesturestart', onGestureStart);
       el.removeEventListener('gesturechange', onGestureChange);
+      el.removeEventListener('touchstart', onTouchStart);
+      el.removeEventListener('touchmove', onTouchMove);
     };
   }, []);
 
@@ -735,7 +757,7 @@ function ZonePage({
       >
         <div style={{ width: 8, height: 8, borderRadius: '50%', background: zone.color, boxShadow: `0 0 8px ${zone.color}` }} />
         <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--floor-ink)', letterSpacing: '0.04em' }}>{zone.label}</span>
-        <span style={{ fontSize: 11, color: 'var(--floor-muted)', marginLeft: 4 }}>{zone.description}</span>
+        <span className="hidden sm:inline" style={{ fontSize: 11, color: 'var(--floor-muted)', marginLeft: 4 }}>{zone.description}</span>
         <div style={{ flex: 1 }} />
         <span style={{ fontSize: 10, color: 'var(--floor-muted)', fontWeight: 600 }}>
           {tables.length} table{tables.length !== 1 ? 's' : ''}
@@ -951,6 +973,12 @@ export default function FloorCanvas({
   const handleZoomChange = useCallback((value: number) => setZoom(clampZoom(value)), []);
 
   useEffect(() => {
+    if (typeof window === 'undefined' || window.innerWidth >= 640) return;
+    const timer = window.setTimeout(() => fitRef.current?.(), 80);
+    return () => window.clearTimeout(timer);
+  }, [tables.length, activeZoneIdx, zoneFilter]);
+
+  useEffect(() => {
     setPositions(prev => {
       let changed = false;
       const next = { ...prev };
@@ -1148,6 +1176,7 @@ export default function FloorCanvas({
           value={zoom}
           aria-label="Floor zoom"
           onChange={(e) => setZoom(clampZoom(parseFloat(e.target.value)))}
+          className="hidden sm:block"
           style={{ width: 140, accentColor: '#06b6d4', cursor: 'pointer' }}
         />
         <button
@@ -1199,7 +1228,7 @@ export default function FloorCanvas({
           <Maximize2 size={13} />
           Fit
         </button>
-        <span style={{ fontSize: 10, color: 'var(--floor-muted)', marginLeft: 4 }}>Ctrl + scroll to zoom</span>
+        <span className="hidden md:inline" style={{ fontSize: 10, color: 'var(--floor-muted)', marginLeft: 4 }}>Ctrl + scroll to zoom</span>
         {editMode ? (
           <div style={{ marginLeft: 10 }}>
             <LayoutToolBar

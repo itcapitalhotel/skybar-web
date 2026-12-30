@@ -508,6 +508,8 @@ const CATEGORY_COLORS: Record<string, string> = {
   food: '#10b981',
   Drink: '#f59e0b',
   drink: '#f59e0b',
+  SET: '#06b6d4',
+  set: '#06b6d4',
   Bottles: '#a855f7',
   Beer: '#06b6d4',
   Spirits: '#f59e0b',
@@ -682,7 +684,7 @@ export default function AnalyticsPage() {
   const [soldItemCount, setSoldItemCount] = useState(0);
   const [itemsModalOpen, setItemsModalOpen] = useState(false);
   const [itemSearch, setItemSearch] = useState('');
-  const [itemCategoryFilter, setItemCategoryFilter] = useState<'all' | 'Food' | 'Drink'>('all');
+  const [itemCategoryFilter, setItemCategoryFilter] = useState<'all' | 'Food' | 'Drink' | 'SET'>('all');
   const [soldItemsLoading, setSoldItemsLoading] = useState(false);
   const [soldItemsError, setSoldItemsError] = useState<string | null>(null);
   const [soldItemsData, setSoldItemsData] = useState<AnalyticsSoldItemsResponse | null>(null);
@@ -784,17 +786,23 @@ export default function AnalyticsPage() {
   const previewItems = topItems;
   const previewMaxQty = topItems[0]?.qty || 1;
   const showSeeAll = soldItemCount > topItems.length;
-  const soldItemsRows = useMemo(
-    () => (soldItemsData?.items ?? []).map(mapTopSoldItem),
-    [soldItemsData],
-  );
+  const soldItemsRows = useMemo(() => {
+    const pieces = (soldItemsData?.items ?? []).map(mapTopSoldItem);
+    const sets = (soldItemsData?.sets ?? []).map((row) => mapTopSoldItem({ ...row, category: 'SET' }));
+    return [...pieces, ...sets];
+  }, [soldItemsData]);
   const filteredSoldItems = useMemo(() => {
     const q = itemSearch.trim().toLowerCase();
     return soldItemsRows
       .map((item, index) => ({ item, rank: index + 1 }))
       .filter(({ item }) => {
-        const bucket = soldCategoryBucket(item.category);
-        if (itemCategoryFilter !== 'all' && bucket !== itemCategoryFilter) return false;
+        const isSet = String(item.category).toUpperCase() === 'SET';
+        if (itemCategoryFilter === 'SET') {
+          if (!isSet) return false;
+        } else if (itemCategoryFilter !== 'all') {
+          if (isSet) return false;
+          if (soldCategoryBucket(item.category) !== itemCategoryFilter) return false;
+        }
         if (!q) return true;
         const name = item.name.toLowerCase();
         const size = String(item.size ?? '').toLowerCase();
@@ -1865,10 +1873,25 @@ export default function AnalyticsPage() {
                   <span className="font-semibold text-foreground">{money(Number(soldItemsData?.drinkSales) || 0)}</span>
                 </span>
                 <span className="text-muted-foreground">
+                  SET <span className="font-semibold text-foreground">{soldItemsData?.setQty ?? (soldItemsData?.sets ?? []).reduce((s, r) => s + (Number(r.qty) || 0), 0)}</span>
+                  {' '}
+                  <span className="font-semibold text-foreground">{money(Number(soldItemsData?.setSales) || 0)}</span>
+                </span>
+                <span className="text-muted-foreground">
                   Free <span className="font-semibold text-emerald-400">{soldItemsData?.freeQty ?? 0}</span>
                 </span>
                 <span className="text-muted-foreground">
                   Total qty <span className="font-semibold text-foreground">{soldItemsData?.totalQty ?? '—'}</span>
+                </span>
+                <span className="text-muted-foreground">
+                  Total sales{' '}
+                  <span className="font-semibold text-foreground">
+                    {money(
+                      (Number(soldItemsData?.foodSales) || 0)
+                      + (Number(soldItemsData?.drinkSales) || 0)
+                      + (Number(soldItemsData?.setSales) || 0),
+                    )}
+                  </span>
                 </span>
               </div>
               <div className="flex flex-col sm:flex-row gap-2">
@@ -1901,6 +1924,7 @@ export default function AnalyticsPage() {
                     { id: 'all' as const, label: 'All' },
                     { id: 'Food' as const, label: 'Food' },
                     { id: 'Drink' as const, label: 'Drink' },
+                    { id: 'SET' as const, label: 'SET' },
                   ]).map((opt) => (
                     <button
                       key={opt.id}

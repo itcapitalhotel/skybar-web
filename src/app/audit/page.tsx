@@ -1,31 +1,30 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import Link from 'next/link';
-import { ChevronDown, ClipboardList, RefreshCw, Search } from 'lucide-react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { ChevronLeft, ChevronRight, ClipboardList, RefreshCw, Search } from 'lucide-react';
 import TopNav from '@/components/TopNav';
 import LockModal from '@/components/LockModal';
 import DateRangePicker, {
-  businessDateString,
   todayRange,
-  yesterdayRange,
   type DateRangeValue,
 } from '@/components/DateRangePicker';
-import { auditApi, configApi, usersApi } from '@/lib/api/client';
+import { auditApi, configApi, staffApi } from '@/lib/api/client';
 import { useAuthRole } from '@/hooks/useAuthUser';
 import { canViewAudit } from '@/lib/navRoles';
-import type { AuditAction, AuditLog, AuditLogQuery } from '@/lib/api/types';
+import type { AuditLog, AuditLogQuery } from '@/lib/api/types';
 import {
-  AUDIT_ACTION_HINTS,
-  AUDIT_ACTIONS,
+  AUDIT_ACTION_GROUPS,
   auditActionLabel,
+  auditBadgeClass,
+  dash,
   formatAuditTime,
   isAuditForbidden,
-  orderLinkLabel,
+  staffDisplayName,
 } from '@/lib/auditDisplay';
-import AuditDiff from '@/app/audit/AuditDiff';
-import VoidReportPanel from '@/app/audit/VoidReportPanel';
-import OrderDetailModal from '@/app/reports/OrderDetailModal';
+import AuditDetailDrawer from '@/app/audit/AuditDetailDrawer';
+
+const PAGE_SIZES = [25, 50, 100];
+const MERGE_CAP = 2000;
 
 export default function AuditPage() {
   const role = useAuthRole();
@@ -34,20 +33,21 @@ export default function AuditPage() {
   const [locked, setLocked] = useState(false);
   const [dateRange, setDateRange] = useState<DateRangeValue>(todayRange);
   const [timezone, setTimezone] = useState('Asia/Phnom_Penh');
-  const [action, setAction] = useState<AuditAction | ''>('');
+  const [action, setAction] = useState('');
   const [staffId, setStaffId] = useState('');
   const [orderQuery, setOrderQuery] = useState('');
+  const [search, setSearch] = useState('');
+  const [q, setQ] = useState('');
+  const [deletesOnly, setDeletesOnly] = useState(false);
   const [staffOptions, setStaffOptions] = useState<Array<{ id: string; name: string }>>([]);
   const [rows, setRows] = useState<AuditLog[]>([]);
+  const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(false);
   const [forbidden, setForbidden] = useState(!allowed);
   const [error, setError] = useState<string | null>(null);
-  const [openId, setOpenId] = useState<string | null>(null);
-  const [detailOrderId, setDetailOrderId] = useState<string | null>(null);
-  const [detailPaymentId, setDetailPaymentId] = useState<string | null>(null);
-  const [voidRefreshKey, setVoidRefreshKey] = useState(0);
-  const [view, setView] = useState<'logs' | 'voids'>('logs');
-  const showVoidReport = view === 'voids';
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(50);
+  const [openLog, setOpenLog] = useState<AuditLog | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -57,7 +57,7 @@ export default function AuditPage() {
       })
       .catch(() => { /* keep default */ });
     if (allowed) {
-      usersApi.list()
+      staffApi.list()
         .then((list) => {
           if (cancelled) return;
           setStaffOptions(
@@ -66,63 +66,87 @@ export default function AuditPage() {
               .sort((a, b) => a.name.localeCompare(b.name)),
           );
         })
-        .catch(() => { /* staff filter still works from log rows */ });
+        .catch(() => {
+          /* staff filter still usable from loaded rows */
+        });
     }
     return () => { cancelled = true; };
   }, [allowed]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      const next = search.trim();
+      setQ((prev) => {
+        if (prev === next) return prev;
+        setPage(1);
+        return next;
+      });
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [search]);
 
   const load = useCallback(async () => {
     if (!allowed) {
       setForbidden(true);
       setRows([]);
+      setTotal(0);
       return;
     }
     setLoading(true);
     setError(null);
-    const today = businessDateString();
-    const yesterday = yesterdayRange().from;
     const params: AuditLogQuery = {
       from: dateRange.from,
       to: dateRange.to,
       timezone,
+      page,
+      pageSize,
     };
-    if (dateRange.from === dateRange.to && dateRange.from === today) params.range = 'today';
-    else if (dateRange.from === dateRange.to && dateRange.from === yesterday) params.range = 'yesterday';
     if (action) params.action = action;
     if (staffId) params.staffId = staffId;
     const orderId = orderQuery.trim();
     if (orderId) params.orderId = orderId;
+    if (q) params.q = q;
+    if (deletesOnly) params.deletesOnly = true;
     try {
       const data = await auditApi.list(params);
-      setRows(Array.isArray(data) ? data : []);
+      setRows(data.items);
+      setTotal(data.total);
       setForbidden(false);
     } catch (err) {
       if (isAuditForbidden(err)) {
         setForbidden(true);
         setRows([]);
+        setTotal(0);
       } else {
         setRows([]);
+        setTotal(0);
         setError(err instanceof Error ? err.message : 'Could not load audit log');
       }
     } finally {
       setLoading(false);
     }
-  }, [action, allowed, dateRange.from, dateRange.to, orderQuery, staffId, timezone]);
+  }, [action, allowed, dateRange.from, dateRange.to, deletesOnly, orderQuery, page, pageSize, q, staffId, timezone]);
 
   useEffect(() => {
-    if (view === 'voids') return;
     void load();
-  }, [load, view]);
+  }, [load]);
 
-  const staffFilterOptions = useMemo(() => {
-    const map = new Map(staffOptions.map((s) => [s.id, s]));
-    for (const row of rows) {
-      if (row.staffId && !map.has(row.staffId)) {
-        map.set(row.staffId, { id: row.staffId, name: row.staffName || row.staffId });
-      }
+  const pageCount = Math.max(1, Math.ceil(total / pageSize));
+  const safePage = Math.min(page, pageCount);
+  const fromRow = total === 0 ? 0 : ((safePage - 1) * pageSize) + 1;
+  const toRow = Math.min(safePage * pageSize, total);
+  const truncated = total >= MERGE_CAP && !action;
+
+  const openDetail = async (log: AuditLog) => {
+    setOpenLog(log);
+    if (log.beforeJson || log.afterJson || log.voidItem) return;
+    try {
+      const full = await auditApi.get(log.id);
+      setOpenLog(full);
+    } catch {
+      /* summary row is still useful */
     }
-    return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
-  }, [rows, staffOptions]);
+  };
 
   if (locked) {
     return (
@@ -139,28 +163,21 @@ export default function AuditPage() {
       <TopNav onLockTerminal={() => { setLockOpen(true); setLocked(true); }} />
       <LockModal isOpen={lockOpen} onClose={() => setLockOpen(false)} onUnlock={() => { setLockOpen(false); setLocked(false); }} />
 
-      <main className="max-w-7xl mx-auto px-4 py-6 space-y-5">
-        <div className="flex items-start justify-between gap-4">
+      <main className="max-w-7xl mx-auto px-3 md:px-4 py-4 md:py-6 space-y-4">
+        <div className="flex items-start justify-between gap-3 flex-wrap">
           <div>
-            <h1 className="text-2xl font-bold text-foreground flex items-center gap-2">
+            <h1 className="text-xl md:text-2xl font-bold text-foreground flex items-center gap-2">
               <ClipboardList size={22} className="text-primary" />
-              Audit / Activity
+              Audit Log
             </h1>
             <p className="text-sm text-muted-foreground mt-0.5">
-              Who reopened, edited, voided, or paid a check. Times in {timezone} (business day 5:00 AM–5:00 AM).
-            </p>
-            <p className="text-xs text-muted-foreground mt-1">
-              <Link href="/reports" className="text-primary hover:underline">Reports</Link>
-              {' · '}Audit
+              Who did what, when, and the data before and after. Times in {timezone} (business day 5:00 AM–5:00 AM).
             </p>
           </div>
           <button
             type="button"
-            onClick={() => {
-              if (showVoidReport) setVoidRefreshKey((n) => n + 1);
-              else void load();
-            }}
-            disabled={(loading && !showVoidReport) || forbidden}
+            onClick={() => void load()}
+            disabled={loading || forbidden}
             className="flex items-center gap-2 px-3 py-2 rounded-lg bg-muted/60 border border-border text-xs font-medium text-muted-foreground hover:text-foreground disabled:opacity-50"
           >
             <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
@@ -170,198 +187,195 @@ export default function AuditPage() {
 
         {forbidden ? (
           <p className="text-sm text-muted-foreground rounded-xl border border-border p-6">
-            You do not have access to the audit log.
+            You do not have permission
           </p>
         ) : (
           <>
-            <div className="glass-card rounded-xl border border-border p-4 space-y-3">
+            <div className="glass-card rounded-xl border border-border p-3 md:p-4 space-y-3">
               <div className="flex flex-wrap items-end gap-3">
-                <DateRangePicker value={dateRange} onChange={setDateRange} />
+                <DateRangePicker
+                  value={dateRange}
+                  onChange={(next) => { setDateRange(next); setPage(1); }}
+                />
+                <label className="flex flex-col gap-1 min-w-[11rem]">
+                  <span className="text-xs text-muted-foreground font-medium">Action</span>
+                  <select
+                    value={action}
+                    onChange={(e) => { setAction(e.target.value); setDeletesOnly(false); setPage(1); }}
+                    className="field-input"
+                  >
+                    <option value="">All</option>
+                    {AUDIT_ACTION_GROUPS.map((group) => (
+                      <optgroup key={group.label} label={group.label}>
+                        {group.actions.map((id) => (
+                          <option key={id} value={id}>{auditActionLabel(id)}</option>
+                        ))}
+                      </optgroup>
+                    ))}
+                  </select>
+                </label>
                 <label className="flex flex-col gap-1 min-w-[10rem]">
                   <span className="text-xs text-muted-foreground font-medium">Staff</span>
                   <select
                     value={staffId}
-                    onChange={(e) => setStaffId(e.target.value)}
+                    onChange={(e) => { setStaffId(e.target.value); setPage(1); }}
                     className="field-input"
                   >
                     <option value="">All staff</option>
-                    {staffFilterOptions.map((s) => (
+                    {staffOptions.map((s) => (
                       <option key={s.id} value={s.id}>{s.name}</option>
                     ))}
                   </select>
                 </label>
-                <label className="flex flex-col gap-1 min-w-[12rem] flex-1">
-                  <span className="text-xs text-muted-foreground font-medium">Order id</span>
+                <label className="flex flex-col gap-1 min-w-[9rem] flex-1">
+                  <span className="text-xs text-muted-foreground font-medium">Order ID</span>
+                  <input
+                    value={orderQuery}
+                    onChange={(e) => { setOrderQuery(e.target.value); setPage(1); }}
+                    placeholder="Order id"
+                    className="field-input w-full"
+                  />
+                </label>
+                <label className="flex flex-col gap-1 min-w-[11rem] flex-1">
+                  <span className="text-xs text-muted-foreground font-medium">Search</span>
                   <span className="relative">
                     <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
                     <input
-                      value={orderQuery}
-                      onChange={(e) => setOrderQuery(e.target.value)}
-                      placeholder="Search order id"
+                      value={search}
+                      onChange={(e) => setSearch(e.target.value)}
+                      placeholder="Summary, staff, table"
                       className="field-input pl-8 w-full"
                     />
                   </span>
                 </label>
               </div>
-              <div className="flex flex-wrap gap-1.5 items-center">
-                <ActionChip
-                  label="All"
-                  active={!showVoidReport && !action}
-                  onClick={() => { setView('logs'); setAction(''); }}
-                />
-                {AUDIT_ACTIONS.map((id) => (
-                  <ActionChip
-                    key={id}
-                    label={auditActionLabel(id)}
-                    title={AUDIT_ACTION_HINTS[id]}
-                    active={!showVoidReport && action === id}
-                    onClick={() => { setView('logs'); setAction(id); }}
-                  />
-                ))}
-                <ActionChip
-                  label="Void report"
-                  title="Cancelled items from GET /api/orders/voids"
-                  active={showVoidReport}
-                  onClick={() => setView('voids')}
-                />
+              <div>
+                <button
+                  type="button"
+                  onClick={() => { setDeletesOnly((v) => !v); setPage(1); }}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border ${
+                    deletesOnly
+                      ? 'bg-rose-500/15 text-rose-400 border-rose-500/30'
+                      : 'border-border text-muted-foreground hover:text-foreground'
+                  }`}
+                >
+                  Deletes &amp; cancels
+                </button>
               </div>
             </div>
 
-            {showVoidReport ? (
-              <VoidReportPanel
-                from={dateRange.from}
-                to={dateRange.to}
-                staffId={staffId || undefined}
-                orderId={orderQuery}
-                timezone={timezone}
-                refreshKey={voidRefreshKey}
-                onOrderClick={(id) => {
-                  setDetailOrderId(id);
-                  setDetailPaymentId(null);
-                }}
-              />
-            ) : (
-            <>
-            {error ? (
-              <p className="text-sm text-rose-400">{error}</p>
+            {truncated ? (
+              <p className="text-xs text-amber-400">Too many results, choose a shorter date range or an action</p>
             ) : null}
 
-            <div className="glass-card rounded-xl border border-border overflow-hidden">
-              <table className="w-full text-xs">
+            {error ? (
+              <div className="rounded-xl border border-rose-500/30 bg-rose-500/5 p-4 flex items-center justify-between gap-3">
+                <p className="text-sm text-rose-400">{error}</p>
+                <button
+                  type="button"
+                  onClick={() => void load()}
+                  className="text-xs font-semibold text-rose-300 hover:underline"
+                >
+                  Retry
+                </button>
+              </div>
+            ) : null}
+
+            <div className="glass-card rounded-xl border border-border overflow-x-auto">
+              <table className="w-full text-xs min-w-[44rem]">
                 <thead>
                   <tr className="border-b border-border bg-muted/20 text-muted-foreground">
-                    <th className="text-left font-medium py-2.5 px-4">Time</th>
-                    <th className="text-left font-medium py-2.5 px-3">Action</th>
+                    <th className="text-left font-medium py-2.5 px-3 md:px-4">Time</th>
                     <th className="text-left font-medium py-2.5 px-3">Staff</th>
+                    <th className="text-left font-medium py-2.5 px-3">Action</th>
                     <th className="text-left font-medium py-2.5 px-3">Table</th>
-                    <th className="text-left font-medium py-2.5 px-3">Order</th>
-                    <th className="text-left font-medium py-2.5 px-4">Summary</th>
+                    <th className="text-left font-medium py-2.5 px-3">Order ID</th>
+                    <th className="text-left font-medium py-2.5 px-3 md:px-4">Details</th>
                   </tr>
                 </thead>
                 <tbody>
                   {loading ? (
                     <tr>
-                      <td colSpan={6} className="py-12 text-center text-muted-foreground">Loading audit events…</td>
+                      <td colSpan={6} className="py-12 text-center text-muted-foreground">Loading…</td>
                     </tr>
-                  ) : rows.length === 0 ? (
+                  ) : !error && rows.length === 0 ? (
                     <tr>
-                      <td colSpan={6} className="py-12 text-center text-muted-foreground">No audit events for this date.</td>
+                      <td colSpan={6} className="py-12 text-center text-muted-foreground">No records for this date</td>
                     </tr>
-                  ) : rows.map((log) => {
-                    const open = openId === log.id;
-                    return (
-                      <React.Fragment key={log.id}>
-                        <tr
-                          className="border-b border-border/40 hover:bg-muted/20 cursor-pointer"
-                          onClick={() => setOpenId(open ? null : log.id)}
-                        >
-                          <td className="py-2.5 px-4 whitespace-nowrap tabular-nums">{formatAuditTime(log.at, timezone)}</td>
-                          <td className="py-2.5 px-3">
-                            <span className="font-medium text-foreground">{auditActionLabel(String(log.action))}</span>
-                          </td>
-                          <td className="py-2.5 px-3">
-                            {log.staffName || log.staffId || '—'}
-                            {log.staffRole ? <span className="text-muted-foreground"> · {log.staffRole}</span> : null}
-                          </td>
-                          <td className="py-2.5 px-3">{log.tableLabel || '—'}</td>
-                          <td className="py-2.5 px-3">
-                            {log.orderId ? (
-                              <button
-                                type="button"
-                                className="text-primary hover:underline font-medium"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setDetailOrderId(log.orderId ?? null);
-                                  setDetailPaymentId(null);
-                                }}
-                              >
-                                {orderLinkLabel(log)}
-                              </button>
-                            ) : '—'}
-                          </td>
-                          <td className="py-2.5 px-4">
-                            <span className="inline-flex items-start gap-1">
-                              <span className="line-clamp-2">{log.summary}</span>
-                              <ChevronDown size={12} className={`shrink-0 mt-0.5 text-muted-foreground ${open ? 'rotate-180' : ''}`} />
-                            </span>
-                          </td>
-                        </tr>
-                        {open ? (
-                          <tr className="border-b border-border/40 bg-muted/10">
-                            <td colSpan={6} className="px-4 py-3">
-                              <AuditDiff log={log} />
-                            </td>
-                          </tr>
-                        ) : null}
-                      </React.Fragment>
-                    );
-                  })}
+                  ) : rows.map((log) => (
+                    <tr
+                      key={log.id}
+                      className="border-b border-border/40 hover:bg-muted/20 cursor-pointer"
+                      onClick={() => void openDetail(log)}
+                    >
+                      <td className="py-2.5 px-3 md:px-4 whitespace-nowrap tabular-nums">{formatAuditTime(log.at, timezone)}</td>
+                      <td className="py-2.5 px-3">
+                        <span className="text-foreground">{staffDisplayName(log)}</span>
+                        {log.staffRole ? <span className="text-muted-foreground"> · {log.staffRole}</span> : null}
+                      </td>
+                      <td className="py-2.5 px-3">
+                        <span className={`inline-flex text-[10px] font-semibold px-2 py-0.5 rounded-full border ${auditBadgeClass(String(log.action))}`}>
+                          {auditActionLabel(String(log.action))}
+                        </span>
+                      </td>
+                      <td className="py-2.5 px-3">{dash(log.tableLabel)}</td>
+                      <td className="py-2.5 px-3">{dash(log.orderId)}</td>
+                      <td className="py-2.5 px-3 md:px-4">
+                        <span className="line-clamp-2">{dash(log.summary)}</span>
+                      </td>
+                    </tr>
+                  ))}
                 </tbody>
               </table>
             </div>
-            </>
-            )}
+
+            <div className="flex items-center justify-between gap-3 flex-wrap text-xs text-muted-foreground">
+              <span>
+                {total === 0 ? '0 records' : `${fromRow}–${toRow} of ${total}`}
+              </span>
+              <div className="flex items-center gap-3">
+                <label className="flex items-center gap-1.5">
+                  <span>Rows</span>
+                  <select
+                    value={pageSize}
+                    onChange={(e) => { setPageSize(Number(e.target.value)); setPage(1); }}
+                    className="field-input py-1 px-2 text-xs"
+                  >
+                    {PAGE_SIZES.map((n) => (
+                      <option key={n} value={n}>{n}</option>
+                    ))}
+                  </select>
+                </label>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={safePage <= 1 || loading}
+                    onClick={() => setPage((p) => Math.max(1, p - 1))}
+                    className="p-1.5 rounded-lg border border-border disabled:opacity-40"
+                    aria-label="Previous page"
+                  >
+                    <ChevronLeft size={14} />
+                  </button>
+                  <span>Page {safePage} / {pageCount}</span>
+                  <button
+                    type="button"
+                    disabled={safePage >= pageCount || loading}
+                    onClick={() => setPage((p) => Math.min(pageCount, p + 1))}
+                    className="p-1.5 rounded-lg border border-border disabled:opacity-40"
+                    aria-label="Next page"
+                  >
+                    <ChevronRight size={14} />
+                  </button>
+                </div>
+              </div>
+            </div>
           </>
         )}
       </main>
 
-      {detailOrderId ? (
-        <OrderDetailModal
-          paymentId={detailPaymentId || detailOrderId}
-          orderIdHint={detailOrderId}
-          onClose={() => {
-            setDetailOrderId(null);
-            setDetailPaymentId(null);
-          }}
-        />
+      {openLog ? (
+        <AuditDetailDrawer log={openLog} timezone={timezone} onClose={() => setOpenLog(null)} />
       ) : null}
     </div>
-  );
-}
-
-function ActionChip({
-  label,
-  active,
-  onClick,
-  title,
-}: {
-  label: string;
-  active: boolean;
-  onClick: () => void;
-  title?: string;
-}) {
-  return (
-    <button
-      type="button"
-      title={title}
-      onClick={onClick}
-      className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors ${
-        active
-          ? 'bg-primary/15 text-primary border-primary/30'
-          : 'border-border text-muted-foreground hover:text-foreground'
-      }`}
-    >
-      {label}
-    </button>
   );
 }

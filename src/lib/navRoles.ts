@@ -1,18 +1,19 @@
 import type { UserRole } from '@/lib/api/types';
 import { getAuthUser } from '@/lib/api/config';
+import { accessAssignmentsLoaded, hasAccess, ROUTE_ACCESS_RULE } from '@/lib/accessRules';
 
 export const PUBLIC_PATHS = new Set(['/login']);
 
 export const NAV_TABS = [
-  { label: 'Floor Map', href: '/', roles: ['Admin', 'Manager', 'Supervisor', 'Service', 'Bartender', 'Cashier'] as UserRole[] },
-  { label: 'Split & Merge Bill', href: '/shift-cash-split-bill', roles: ['Admin', 'Manager', 'Supervisor', 'Service', 'Bartender', 'Cashier'] as UserRole[] },
-  { label: 'Reports', href: '/reports', roles: ['Admin', 'Manager', 'Supervisor', 'Finance', 'Bartender', 'Cashier'] as UserRole[] },
-  { label: 'Audit', href: '/audit', roles: ['Admin', 'Manager', 'Supervisor', 'Finance'] as UserRole[] },
-  { label: 'Table Bookings', href: '/table-bookings', roles: ['Admin', 'Manager', 'Supervisor', 'Service', 'Bartender', 'Cashier'] as UserRole[] },
-  { label: 'Post Items', href: '/post-items', roles: ['Admin', 'Manager', 'Supervisor'] as UserRole[] },
-  { label: 'Staff', href: '/staff-management', roles: ['Admin'] as UserRole[] },
-  { label: 'Analytics', href: '/analytics', roles: ['Admin', 'Manager', 'Supervisor', 'Finance'] as UserRole[] },
-  { label: 'Admin Config', href: '/admin-config', roles: ['Admin'] as UserRole[] },
+  { label: 'Floor Map', href: '/', ruleId: 'nav.floor', roles: ['Admin', 'Manager', 'Supervisor', 'Service', 'Bartender', 'Cashier'] as UserRole[] },
+  { label: 'Split & Merge Bill', href: '/shift-cash-split-bill', ruleId: 'nav.split_merge', roles: ['Admin', 'Manager', 'Supervisor', 'Service', 'Bartender', 'Cashier'] as UserRole[] },
+  { label: 'Reports', href: '/reports', ruleId: 'nav.reports', roles: ['Admin', 'Manager', 'Supervisor', 'Finance', 'Bartender', 'Cashier'] as UserRole[] },
+  { label: 'Audit', href: '/audit', ruleId: 'nav.audit', roles: ['Admin', 'Manager', 'Supervisor', 'Finance'] as UserRole[] },
+  { label: 'Table Bookings', href: '/table-bookings', ruleId: 'nav.bookings', roles: ['Admin', 'Manager', 'Supervisor', 'Service', 'Bartender', 'Cashier'] as UserRole[] },
+  { label: 'Post Items', href: '/post-items', ruleId: 'nav.post_items', roles: ['Admin', 'Manager', 'Supervisor'] as UserRole[] },
+  { label: 'Staff', href: '/staff-management', ruleId: 'nav.staff', roles: ['Admin'] as UserRole[] },
+  { label: 'Analytics', href: '/analytics', ruleId: 'nav.analytics', roles: ['Admin', 'Manager', 'Supervisor', 'Finance'] as UserRole[] },
+  { label: 'Admin Config', href: '/admin-config', ruleId: 'nav.admin_config', roles: ['Admin'] as UserRole[] },
 ] as const;
 
 const ROUTE_ACCESS: Record<string, UserRole[]> = Object.fromEntries(
@@ -26,6 +27,10 @@ ROUTE_ACCESS['/manager-dashboard'] = ['Admin', 'Manager', 'Supervisor'];
 ROUTE_ACCESS['/close-shift-report'] = ['Admin', 'Manager', 'Supervisor'];
 ROUTE_ACCESS['/api-spec'] = ['Admin'];
 ROUTE_ACCESS['/void-report'] = ['Admin', 'Manager', 'Supervisor', 'Finance', 'Service', 'Bartender', 'Cashier'];
+ROUTE_ACCESS['/order-entry-kds'] = ['Admin', 'Manager', 'Supervisor', 'Service', 'Bartender', 'Cashier'];
+ROUTE_ACCESS['/stock-management'] = ['Admin', 'Manager', 'Supervisor', 'Finance', 'Service', 'Bartender', 'Cashier'];
+ROUTE_ACCESS['/weekly-roster'] = ['Admin', 'Manager', 'Supervisor', 'Finance', 'Service', 'Bartender', 'Cashier'];
+ROUTE_ACCESS['/notifications'] = ['Admin', 'Manager', 'Supervisor', 'Finance', 'Service', 'Bartender', 'Cashier'];
 
 const ROUTE_KEYS = Object.keys(ROUTE_ACCESS).sort((a, b) => b.length - a.length);
 
@@ -52,14 +57,18 @@ export function isFinanceLevel(role: UserRole): boolean {
 
 /** GET /api/audit-logs — waiter/cashier must not see it. */
 export function canViewAudit(role: UserRole): boolean {
-  return role === 'Admin' || role === 'Manager' || role === 'Supervisor' || role === 'Finance';
+  return hasAccess(role, 'nav.audit');
 }
 
 export function isServiceLevel(role: UserRole): boolean {
   return isManagerLevel(role) || role === 'Service' || role === 'Bartender' || role === 'Cashier';
 }
 
-export function canAccessRoute(pathname: string, role: UserRole): boolean {
+export function canAccessRoute(
+  pathname: string,
+  role: UserRole,
+  assignments?: Record<UserRole, string[]>,
+): boolean {
   for (const path of ROUTE_KEYS) {
     const matches =
       path === '/'
@@ -67,6 +76,8 @@ export function canAccessRoute(pathname: string, role: UserRole): boolean {
         : pathname === path || pathname.startsWith(`${path}/`);
 
     if (matches) {
+      const ruleId = ROUTE_ACCESS_RULE[path];
+      if (ruleId) return hasAccess(role, ruleId, assignments);
       return ROUTE_ACCESS[path].includes(role);
     }
   }
@@ -89,6 +100,7 @@ export function getAuthRedirect(pathname: string): string | null {
 
   const isPublic = PUBLIC_PATHS.has(pathname);
   if (isPublic) return role === 'Finance' ? '/reports' : '/';
+  if (role !== 'Admin' && !accessAssignmentsLoaded()) return null;
   if (!canAccessRoute(pathname, role)) return role === 'Finance' ? '/reports' : '/';
   return null;
 }

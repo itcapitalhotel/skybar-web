@@ -4,10 +4,11 @@ import React, { useState, useEffect } from 'react';
 import TopNav from '@/components/TopNav';
 import LockModal from '@/components/LockModal';
 import ManagerPinModal from '@/components/ManagerPinModal';
-import { Settings, Percent, Printer, BookOpen, Save, RotateCcw, CheckCircle, ChevronRight, Wifi, Globe, FileText, Plus, Trash2, Link2 } from 'lucide-react';
+import { Percent, Printer, BookOpen, Save, CheckCircle, Globe, FileText, Plus, Link2, Shield } from 'lucide-react';
 import { toast } from 'sonner';
 import { configApi, zonesApi } from '@/lib/api/client';
 import { useAuthRole } from '@/hooks/useAuthUser';
+import { hasAccess } from '@/lib/accessRules';
 import type { VenueConfig, ZoneData, ZonePrinter } from '@/lib/api/types';
 import { validatePrinterEndpoint } from '@/lib/printerValidate';
 import {
@@ -20,6 +21,7 @@ import {
 import { PrinterPingIndicators } from '@/app/admin-config/PrinterPingIndicators';
 import { CategoryPrinterSettings } from '@/app/admin-config/CategoryPrinterRouting';
 import { ReceiptLayoutReviewer } from '@/app/admin-config/ReceiptLayoutReviewer';
+import { StaffAccessRules } from '@/app/admin-config/StaffAccessRules';
 
 interface ConfigState {
   serviceCharge: string;
@@ -41,6 +43,9 @@ interface ZonePrinterGroup {
   zoneName: string;
   zoneColor: string;
   printers: ZonePrinter[];
+  reportPrinterName: string;
+  reportPrinterIp: string;
+  reportPrinterPort: string;
 }
 
 const CURRENCIES = [
@@ -83,10 +88,13 @@ function newDraftZonePrinter(zoneId: string, index: number, isDefault: boolean):
     isDefault,
   };
 }
-type ActiveSection = 'charges' | 'currency' | 'printer' | 'categoryPrinter' | 'rules' | 'receipt';
+type ActiveSection = 'charges' | 'currency' | 'printer' | 'categoryPrinter' | 'access' | 'rules' | 'receipt';
 
 export default function AdminConfigPage() {
-  const canDelete = useAuthRole() === 'Admin';
+  const role = useAuthRole();
+  const canDelete = hasAccess(role, 'printers.delete');
+  const canSaveConfig = hasAccess(role, 'config.save');
+  const canManagePrinters = hasAccess(role, 'printers.manage');
   const [isLocked, setIsLocked] = useState(false);
   const [showManagerPin, setShowManagerPin] = useState(false);
   const [config, setConfig] = useState<ConfigState>(DEFAULT_CONFIG);
@@ -145,6 +153,9 @@ export default function AdminConfigPage() {
             zoneName: z.label,
             zoneColor: z.color,
             printers,
+            reportPrinterName: z.reportPrinter?.name?.trim() || '',
+            reportPrinterIp: z.reportPrinter?.printerIp?.trim() || '',
+            reportPrinterPort: String(z.reportPrinter?.printerPort || 9100),
           };
         }),
       );
@@ -185,10 +196,9 @@ export default function AdminConfigPage() {
       setConfig(next);
       setSaved(next);
       setSaveStatus('saved');
-    } catch {
-      setConfig(next);
-      setSaved(next);
-      setSaveStatus('saved');
+    } catch (err) {
+      setSaveStatus('error');
+      toast.error(err instanceof Error ? err.message : 'Could not save venue settings');
     }
     setTimeout(() => setSaveStatus('idle'), 2500);
   };
@@ -256,6 +266,81 @@ export default function AdminConfigPage() {
       });
     } finally {
       setReportPingRunning(false);
+    }
+  };
+
+  const updateZoneReportPrinterField = (
+    zoneId: string,
+    field: 'reportPrinterName' | 'reportPrinterIp' | 'reportPrinterPort',
+    value: string,
+  ) => {
+    setZonePrinters(prev => prev.map(zp => (zp.zoneId === zoneId ? { ...zp, [field]: value } : zp)));
+  };
+
+  const saveZoneReportPrinter = async (zoneId: string) => {
+    const zone = zonePrinters.find(z => z.zoneId === zoneId);
+    if (!zone || !canManagePrinters) return;
+    const ip = zone.reportPrinterIp.trim();
+    const port = Number(zone.reportPrinterPort) || 9100;
+    if (ip) {
+      const endpoint = validatePrinterEndpoint(ip, port);
+      if (!endpoint.ok) {
+        toast.error(endpoint.error);
+        return;
+      }
+    }
+    try {
+      const updated = await zonesApi.updateReportPrinter(zoneId, {
+        name: zone.reportPrinterName.trim() || undefined,
+        printerIp: ip,
+        printerPort: port,
+      });
+      setZonePrinters(prev => prev.map(zp => zp.zoneId === zoneId ? {
+        ...zp,
+        reportPrinterName: updated.reportPrinter?.name?.trim() || '',
+        reportPrinterIp: updated.reportPrinter?.printerIp?.trim() || '',
+        reportPrinterPort: String(updated.reportPrinter?.printerPort || 9100),
+      } : zp));
+      toast.success(ip ? `${zone.zoneName} long report printer saved` : `${zone.zoneName} long report printer cleared`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not save the zone long report printer');
+    }
+  };
+
+  const handleTestZoneReportPrinter = async (zoneId: string) => {
+    const zone = zonePrinters.find(z => z.zoneId === zoneId);
+    if (!zone) return;
+    const key = `${zoneId}:report`;
+    if (zonePingRunning[key]) return;
+    const ip = zone.reportPrinterIp.trim();
+    const port = zone.reportPrinterPort || '9100';
+    const pre = validatePrinterEndpoint(ip, port);
+    if (!pre.ok) {
+      toast.error(pre.error);
+      setZonePingSlots(prev => ({ ...prev, [key]: Array.from({ length: PRINTER_PING_COUNT }, () => 'fail' as PingSlot) }));
+      setZonePingDetail(prev => ({ ...prev, [key]: pre.error }));
+      return;
+    }
+    setZonePingRunning(prev => ({ ...prev, [key]: true }));
+    setZonePingDetail(prev => ({ ...prev, [key]: '' }));
+    setZonePingSlots(prev => ({ ...prev, [key]: idlePingSlots().map(() => 'idle') }));
+    try {
+      await runTcpPrinterPingSeries(ip, port, (index, slot) => {
+        setZonePingSlots(prev => {
+          const next = [...(prev[key] ?? idlePingSlots())];
+          next[index] = slot;
+          return { ...prev, [key]: next };
+        });
+      }, ({ lastMessage, okCount }) => {
+        setZonePingDetail(prev => ({
+          ...prev,
+          [key]: okCount === 0
+            ? `${lastMessage} — could not reach ${ip}:${port}.`
+            : `${lastMessage} (${okCount}/${PRINTER_PING_COUNT} checks passed)`,
+        }));
+      });
+    } finally {
+      setZonePingRunning(prev => ({ ...prev, [key]: false }));
     }
   };
 
@@ -469,14 +554,23 @@ export default function AdminConfigPage() {
     if (found) setConfig(p => ({ ...p, currency: found.code, currencySymbol: found.symbol }));
   };
 
-  const SECTIONS: { id: ActiveSection; label: string; icon: React.ReactNode; desc: string }[] = [
-    { id: 'charges', label: 'Charges & Tax', icon: <Percent size={16} />, desc: 'Service charge & VAT rates' },
-    { id: 'currency', label: 'Currency', icon: <Globe size={16} />, desc: 'Display currency & symbol' },
-    { id: 'printer', label: 'Receipt Printer', icon: <Printer size={16} />, desc: 'Receipt and long-report printers' },
-    { id: 'categoryPrinter', label: 'Category Printer', icon: <Link2 size={16} />, desc: 'Name / IP / port per menu category' },
-    { id: 'rules', label: 'House Rules', icon: <BookOpen size={16} />, desc: 'Venue policies & rules' },
-    { id: 'receipt', label: 'Receipt Layout', icon: <FileText size={16} />, desc: 'Header, footer & preview' },
+  const SECTIONS: { id: ActiveSection; label: string; icon: React.ReactNode }[] = [
+    { id: 'charges', label: 'Charges & tax', icon: <Percent size={15} /> },
+    { id: 'currency', label: 'Currency', icon: <Globe size={15} /> },
+    { id: 'printer', label: 'Receipt printers', icon: <Printer size={15} /> },
+    { id: 'categoryPrinter', label: 'Kitchen printers', icon: <Link2 size={15} /> },
+    { id: 'access', label: 'Staff access', icon: <Shield size={15} /> },
+    { id: 'rules', label: 'House rules', icon: <BookOpen size={15} /> },
+    { id: 'receipt', label: 'Receipt layout', icon: <FileText size={15} /> },
   ];
+
+  const fieldClass =
+    'w-full h-11 px-3 rounded-md border border-border bg-background text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-foreground/20';
+  const labelClass = 'block text-sm font-medium text-foreground mb-1.5';
+  const btnGhost =
+    'inline-flex items-center gap-1.5 h-10 px-4 rounded-md border border-border text-sm text-foreground hover:bg-muted/50 disabled:opacity-40 disabled:cursor-not-allowed';
+  const btnPrimary =
+    'inline-flex items-center gap-1.5 h-10 px-4 rounded-md bg-foreground text-background text-sm font-medium hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed';
 
   return (
     <div className="min-h-screen bg-background">
@@ -489,384 +583,379 @@ export default function AdminConfigPage() {
         <ManagerPinModal isOpen={showManagerPin} onClose={() => setShowManagerPin(false)} onApprove={() => setShowManagerPin(false)} actionLabel="Save configuration" />
       )}
 
-      <div className="max-w-6xl mx-auto px-3 md:px-4 lg:px-6 py-4 md:py-6">
-        {/* Header */}
-        <div className="flex items-center justify-between mb-4 md:mb-6 gap-3 flex-wrap">
-          <div className="flex items-center gap-3">
-            <div className="w-9 md:w-10 h-9 md:h-10 rounded-xl bg-rose-500/15 border border-rose-500/25 flex items-center justify-center">
-              <Settings size={18} className="text-rose-400" />
-            </div>
-            <div>
-              <h1 className="text-lg md:text-xl font-semibold text-foreground">Admin Configuration</h1>
-              <p className="text-xs md:text-sm text-muted-foreground">Venue-level parameters & settings</p>
-            </div>
+      <div className="w-full max-w-[1600px] mx-auto px-4 md:px-10 py-8 md:py-12">
+        <div className="flex items-end justify-between gap-3 mb-8 pb-4 border-b border-border">
+          <div>
+            <h1 className="text-2xl font-semibold tracking-tight text-foreground">Settings</h1>
+            <p className="text-sm text-muted-foreground mt-0.5">Venue configuration</p>
           </div>
-
-          <div className="flex items-center gap-2">
-            {hasChanges && (
+          {activeSection !== 'access' && canSaveConfig ? (
+            <div className="flex items-center gap-2">
+              {hasChanges ? (
+                <button type="button" onClick={handleReset} className={btnGhost}>
+                  Discard
+                </button>
+              ) : null}
               <button
-                onClick={handleReset}
-                className="flex items-center gap-1.5 px-3 py-2 rounded-lg border border-border text-muted-foreground hover:text-foreground hover:bg-muted/50 text-sm transition-all"
+                type="button"
+                onClick={handleSave}
+                disabled={!hasChanges || saveStatus === 'saving'}
+                className={hasChanges || saveStatus === 'saved' ? btnPrimary : `${btnGhost} opacity-50`}
               >
-                <RotateCcw size={14} />
-                <span className="hidden sm:inline">Reset</span>
+                {saveStatus === 'saving' ? 'Saving…' : saveStatus === 'saved' ? (
+                  <><CheckCircle size={13} /> Saved</>
+                ) : (
+                  <><Save size={13} /> Save</>
+                )}
               </button>
-            )}
-            <button
-              onClick={handleSave}
-              disabled={!hasChanges || saveStatus === 'saving'}
-              className={`flex items-center gap-1.5 px-3 md:px-4 py-2 rounded-lg text-sm font-medium transition-all ${
-                saveStatus === 'saved' ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
-                  : hasChanges
-                  ? 'bg-primary text-primary-foreground hover:opacity-90'
-                  : 'bg-muted/50 text-muted-foreground border border-border cursor-not-allowed'
-              }`}
-            >
-              {saveStatus === 'saving' ? (
-                <><span className="w-3.5 h-3.5 border-2 border-current border-t-transparent rounded-full animate-spin" />Saving…</>
-              ) : saveStatus === 'saved' ? (
-                <><CheckCircle size={14} />Saved</>
-              ) : (
-                <><Save size={14} />Save</>
-              )}
-            </button>
-          </div>
+            </div>
+          ) : null}
         </div>
 
-        {/* Layout */}
-        <div className="grid grid-cols-1 lg:grid-cols-4 gap-3 md:gap-4">
-          {/* Sidebar */}
-          <div className="lg:col-span-1">
-            <div className="glass-card rounded-xl border border-border overflow-hidden">
-              <div className="flex lg:flex-col overflow-x-auto scrollbar-none">
-                {SECTIONS.map((sec, i) => (
-                  <button
-                    key={sec.id}
-                    onClick={() => setActiveSection(sec.id)}
-                    className={`flex-shrink-0 flex items-center gap-2 md:gap-3 px-3 md:px-4 py-3 md:py-3.5 text-left transition-all ${
-                      i < SECTIONS.length - 1 ? 'lg:border-b border-r lg:border-r-0 border-border/50' : ''
-                    } ${
-                      activeSection === sec.id
-                        ? 'bg-primary/10 text-primary' : 'text-muted-foreground hover:text-foreground hover:bg-muted/30'
-                    }`}
-                  >
-                    <span className={`flex-shrink-0 ${activeSection === sec.id ? 'text-primary' : ''}`}>{sec.icon}</span>
-                    <div className="flex-1 min-w-0 hidden sm:block">
-                      <p className="text-xs md:text-sm font-medium text-foreground truncate">{sec.label}</p>
-                      <p className="text-xs text-muted-foreground truncate hidden md:block">{sec.desc}</p>
-                    </div>
-                    <ChevronRight size={14} className={`hidden lg:block ${activeSection === sec.id ? 'text-primary' : 'text-muted-foreground/40'}`} />
-                  </button>
-                ))}
-              </div>
+        <div className="grid grid-cols-1 lg:grid-cols-[14rem_minmax(0,1fr)] gap-8 lg:gap-14">
+          <nav className="lg:sticky lg:top-4 self-start">
+            <div className="flex lg:flex-col gap-0.5 overflow-x-auto scrollbar-none -mx-1 px-1">
+              {SECTIONS.map((sec) => (
+                <button
+                  key={sec.id}
+                  type="button"
+                  onClick={() => setActiveSection(sec.id)}
+                  className={`flex-shrink-0 flex items-center gap-2 px-3 py-2.5 rounded-md text-sm text-left ${
+                    activeSection === sec.id
+                      ? 'bg-muted text-foreground font-medium'
+                      : 'text-muted-foreground hover:text-foreground hover:bg-muted/50'
+                  }`}
+                >
+                  <span className="opacity-70">{sec.icon}</span>
+                  {sec.label}
+                </button>
+              ))}
             </div>
-          </div>
+          </nav>
 
-          {/* Content */}
-          <div className="lg:col-span-3">
-            <div className="glass-card rounded-xl border border-border p-4 md:p-6">
+          <div className="min-w-0 pb-16">
 
-              {/* Charges & Tax */}
               {activeSection === 'charges' && (
-                <div className="space-y-6">
+                <div className="max-w-3xl space-y-8">
                   <div>
-                    <h2 className="text-base font-semibold text-foreground mb-1">Charges & Tax Rates</h2>
-                    <p className="text-sm text-muted-foreground">These rates are applied automatically to all orders.</p>
+                    <h2 className="text-base font-semibold text-foreground">Charges & tax</h2>
+                    <p className="text-sm text-muted-foreground mt-1">Applied to every closed check.</p>
                   </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div className="p-4 rounded-xl bg-amber-500/8 border border-amber-500/20">
-                      <label className="block text-xs font-medium text-amber-400 mb-3 uppercase tracking-wider">
-                        <Percent size={12} className="inline mr-1" />Service Charge
-                      </label>
+                  <div className="space-y-5">
+                    <div>
+                      <label className={labelClass} htmlFor="svc">Service charge</label>
                       <div className="flex items-center gap-2">
                         <input
+                          id="svc"
                           type="number"
                           min="0"
                           max="50"
                           step="0.5"
                           value={config.serviceCharge}
                           onChange={e => setConfig(p => ({ ...p, serviceCharge: e.target.value }))}
-                          className="flex-1 bg-background border border-border rounded-lg px-3 py-2.5 text-lg font-semibold text-foreground focus:outline-none focus:border-amber-500/50 text-center"
+                          className={`${fieldClass} max-w-[8rem]`}
                         />
-                        <span className="text-2xl font-bold text-amber-400">%</span>
+                        <span className="text-sm text-muted-foreground">%</span>
                       </div>
-                      <p className="text-xs text-muted-foreground mt-2">Applied to all table orders</p>
                     </div>
-
-                    <div className="p-4 rounded-xl bg-cyan-500/8 border border-cyan-500/20">
-                      <label className="block text-xs font-medium text-cyan-400 mb-3 uppercase tracking-wider">
-                        <Percent size={12} className="inline mr-1" />VAT Rate
-                      </label>
+                    <div>
+                      <label className={labelClass} htmlFor="vat">VAT</label>
                       <div className="flex items-center gap-2">
                         <input
+                          id="vat"
                           type="number"
                           min="0"
                           max="30"
                           step="0.5"
                           value={config.vatRate}
                           onChange={e => setConfig(p => ({ ...p, vatRate: e.target.value }))}
-                          className="flex-1 bg-background border border-border rounded-lg px-3 py-2.5 text-lg font-semibold text-foreground focus:outline-none focus:border-cyan-500/50 text-center"
+                          className={`${fieldClass} max-w-[8rem]`}
                         />
-                        <span className="text-2xl font-bold text-cyan-400">%</span>
+                        <span className="text-sm text-muted-foreground">%</span>
                       </div>
-                      <p className="text-xs text-muted-foreground mt-2">Value Added Tax rate</p>
                     </div>
                   </div>
-
-                  {/* Preview */}
-                  <div className="p-4 rounded-xl bg-muted/30 border border-border">
-                    <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider mb-3">Live Preview — ฿1,000 order</p>
-                    <div className="space-y-1.5 text-sm">
+                  <div className="border-t border-border pt-5">
+                    <p className="text-[13px] font-medium text-foreground mb-3">Example on {config.currencySymbol}1,000.00</p>
+                    <dl className="text-[13px] space-y-1.5">
                       <div className="flex justify-between text-muted-foreground">
-                        <span>Subtotal</span><span>{config.currencySymbol}1,000.00</span>
+                        <dt>Subtotal</dt><dd className="tabular-nums">{config.currencySymbol}1,000.00</dd>
                       </div>
-                      <div className="flex justify-between text-amber-400">
-                        <span>Service Charge ({config.serviceCharge}%)</span>
-                        <span>+{config.currencySymbol}{(1000 * parseFloat(config.serviceCharge || '0') / 100).toFixed(2)}</span>
+                      <div className="flex justify-between text-muted-foreground">
+                        <dt>Service charge ({config.serviceCharge}%)</dt>
+                        <dd className="tabular-nums">{config.currencySymbol}{(1000 * parseFloat(config.serviceCharge || '0') / 100).toFixed(2)}</dd>
                       </div>
-                      <div className="flex justify-between text-cyan-400">
-                        <span>VAT ({config.vatRate}%)</span>
-                        <span>+{config.currencySymbol}{(1000 * (1 + parseFloat(config.serviceCharge || '0') / 100) * parseFloat(config.vatRate || '0') / 100).toFixed(2)}</span>
+                      <div className="flex justify-between text-muted-foreground">
+                        <dt>VAT ({config.vatRate}%)</dt>
+                        <dd className="tabular-nums">{config.currencySymbol}{(1000 * (1 + parseFloat(config.serviceCharge || '0') / 100) * parseFloat(config.vatRate || '0') / 100).toFixed(2)}</dd>
                       </div>
-                      <div className="flex justify-between font-semibold text-foreground border-t border-border pt-1.5 mt-1.5">
-                        <span>Total</span>
-                        <span>{config.currencySymbol}{(1000 * (1 + parseFloat(config.serviceCharge || '0') / 100) * (1 + parseFloat(config.vatRate || '0') / 100)).toFixed(2)}</span>
+                      <div className="flex justify-between font-medium text-foreground pt-1.5 border-t border-border">
+                        <dt>Total</dt>
+                        <dd className="tabular-nums">{config.currencySymbol}{(1000 * (1 + parseFloat(config.serviceCharge || '0') / 100) * (1 + parseFloat(config.vatRate || '0') / 100)).toFixed(2)}</dd>
                       </div>
-                    </div>
+                    </dl>
                   </div>
                 </div>
               )}
 
               {/* Currency */}
               {activeSection === 'currency' && (
-                <div className="space-y-6">
+                <div className="max-w-3xl space-y-6">
                   <div>
-                    <h2 className="text-base font-semibold text-foreground mb-1">Currency Settings</h2>
-                    <p className="text-sm text-muted-foreground">Select the display currency for all POS screens and receipts.</p>
+                    <h2 className="text-base font-semibold text-foreground">Currency</h2>
+                    <p className="text-sm text-muted-foreground mt-1">Shown on the POS, reports, and receipts.</p>
                   </div>
-
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                    {CURRENCIES.map(cur => (
-                      <button
-                        key={cur.code}
-                        onClick={() => handleCurrencyChange(cur.code)}
-                        className={`p-3 rounded-xl border text-left transition-all ${
-                          config.currency === cur.code
-                            ? 'bg-primary/15 border-primary/40 text-primary' : 'border-border text-muted-foreground hover:border-border/80 hover:bg-muted/30'
-                        }`}
-                      >
-                        <div className="text-xl font-bold mb-1">{cur.symbol}</div>
-                        <div className="text-xs font-semibold text-foreground">{cur.code}</div>
-                        <div className="text-xs text-muted-foreground truncate">{cur.label}</div>
-                      </button>
-                    ))}
-                  </div>
-
-                  <div className="p-4 rounded-xl bg-muted/30 border border-border">
-                    <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider mb-2">Current Selection</p>
-                    <div className="flex items-center gap-3">
-                      <div className="w-10 h-10 rounded-lg bg-primary/15 border border-primary/30 flex items-center justify-center text-lg font-bold text-primary">
-                        {config.currencySymbol}
-                      </div>
-                      <div>
-                        <p className="font-semibold text-foreground">{config.currency} — {CURRENCIES.find(c => c.code === config.currency)?.label}</p>
-                        <p className="text-xs text-muted-foreground">Symbol: <span className="text-foreground font-medium">{config.currencySymbol}</span></p>
-                      </div>
-                    </div>
+                  <div className="border border-border rounded-md divide-y divide-border">
+                    {CURRENCIES.map(cur => {
+                      const on = config.currency === cur.code;
+                      return (
+                        <button
+                          key={cur.code}
+                          type="button"
+                          onClick={() => handleCurrencyChange(cur.code)}
+                          className="w-full flex items-center gap-3 px-3 py-2.5 text-left hover:bg-muted/40"
+                        >
+                          <span className={`h-4 w-4 rounded-full border flex items-center justify-center ${on ? 'border-foreground' : 'border-border'}`}>
+                            {on ? <span className="h-2 w-2 rounded-full bg-foreground" /> : null}
+                          </span>
+                          <span className="w-8 text-sm text-foreground">{cur.symbol}</span>
+                          <span className="text-[13px] font-medium text-foreground">{cur.code}</span>
+                          <span className="text-[13px] text-muted-foreground">{cur.label}</span>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               )}
 
               {/* Printer */}
               {activeSection === 'printer' && (
-                <div className="space-y-6">
+                <div className="space-y-10">
                   <div>
-                    <h2 className="text-base font-semibold text-foreground mb-1">Receipt Printer</h2>
-                    <p className="text-sm text-muted-foreground">Guest receipts still print on the zone receipt printer. The long sales report prints to the office printer below.</p>
+                    <h2 className="text-base font-semibold text-foreground">Receipt printers</h2>
+                    <p className="text-sm text-muted-foreground mt-1">Guest receipts use the zone printer. All zones share one long report printer, and each zone can also have its own.</p>
                   </div>
 
-                  {/* ── Default / Fallback Printer ─────────────────────────── */}
-                  <div className="p-4 rounded-xl bg-muted/20 border border-border space-y-4">
-                    <div className="flex items-center gap-2">
-                      <Printer size={15} className="text-primary" />
-                      <p className="text-sm font-semibold text-foreground">Default Printer</p>
-                      <span className="ml-auto text-xs text-muted-foreground">Used when no zone-specific printer is set</span>
+                  <section className="space-y-4">
+                    <div>
+                      <h3 className="text-sm font-medium text-foreground">Fallback printer</h3>
+                      <p className="text-[13px] text-muted-foreground mt-0.5">Used when a zone has no printer of its own.</p>
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                       <div className="sm:col-span-2">
-                        <label className="block text-xs font-medium text-muted-foreground mb-2 uppercase tracking-wider">IP Address</label>
+                        <label className={labelClass}>IP address</label>
                         <input
                           type="text"
                           placeholder="192.168.1.100"
                           value={config.printerIp}
                           onChange={e => setConfig(p => ({ ...p, printerIp: e.target.value }))}
-                          className="w-full bg-background border border-border rounded-lg px-3 py-2.5 text-sm text-foreground focus:outline-none focus:border-primary/50 font-mono"
+                          className={`${fieldClass} font-mono`}
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-medium text-muted-foreground mb-2 uppercase tracking-wider">Port</label>
+                        <label className={labelClass}>Port</label>
                         <input
                           type="text"
                           placeholder="9100"
                           value={config.printerPort}
                           onChange={e => setConfig(p => ({ ...p, printerPort: e.target.value }))}
-                          className="w-full bg-background border border-border rounded-lg px-3 py-2.5 text-sm text-foreground focus:outline-none focus:border-primary/50 font-mono"
+                          className={`${fieldClass} font-mono`}
                         />
                       </div>
                     </div>
-
-                    <div className="flex flex-wrap items-center gap-3">
+                    <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
                         onClick={() => void handleTestPrinter()}
                         disabled={defaultPingRunning || !validatePrinterEndpoint(config.printerIp, config.printerPort).ok}
-                        className="flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-medium transition-all border border-border text-muted-foreground hover:text-foreground hover:bg-muted/50 disabled:opacity-50 disabled:cursor-not-allowed"
+                        className={btnGhost}
                       >
-                        {defaultPingRunning ? (
-                          <>
-                            <span className="w-3.5 h-3.5 border-2 border-current border-t-transparent rounded-full animate-spin" />
-                            Pinging…
-                          </>
-                        ) : (
-                          <>
-                            <Wifi size={14} />
-                            Test (5 pings)
-                          </>
-                        )}
+                        {defaultPingRunning ? 'Testing…' : 'Test connection'}
                       </button>
                       <PrinterPingIndicators slots={defaultPingSlots} />
-                      {pingSummary(defaultPingSlots) && (
-                        <span className="text-xs text-muted-foreground tabular-nums">{pingSummary(defaultPingSlots)}</span>
-                      )}
+                      {pingSummary(defaultPingSlots) ? (
+                        <span className="text-[13px] text-muted-foreground tabular-nums">{pingSummary(defaultPingSlots)}</span>
+                      ) : null}
                     </div>
-                    {defaultPingDetail && (
-                      <p className={`text-[11px] ${defaultPingSlots.some(s => s === 'ok') ? 'text-sky-400/90' : 'text-rose-400/90'}`}>
-                        {defaultPingDetail}
-                      </p>
-                    )}
-                    <p className="text-[11px] text-muted-foreground">
-                      Blue means the printer responded. Red means it could not be reached — check the address, port, power, and network.
-                    </p>
-                  </div>
+                    {defaultPingDetail ? (
+                      <p className="text-[13px] text-muted-foreground">{defaultPingDetail}</p>
+                    ) : null}
+                  </section>
 
-                  <div className="p-4 rounded-xl bg-indigo-500/8 border border-indigo-500/25 space-y-4">
-                    <div className="flex items-center gap-2">
-                      <Printer size={15} className="text-indigo-400" />
-                      <p className="text-sm font-semibold text-foreground">Long report printer</p>
-                      <span className="ml-auto text-xs text-muted-foreground">Used by Reports → Print long report</span>
+                  <section className="space-y-4 border-t border-border pt-8">
+                    <div>
+                      <h3 className="text-sm font-medium text-foreground">Long report printer · All zones</h3>
+                      <p className="text-[13px] text-muted-foreground mt-0.5">Used when Reports prints All zones. Each zone can have its own printer below.</p>
                     </div>
-                    <p className="text-xs text-muted-foreground">
-                      The long sales tape is sent to this IP. Short guest receipts stay on the zone receipt printer. Save after you change the address.
-                    </p>
-                    <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                       <div>
-                        <label className="block text-xs font-medium text-muted-foreground mb-2 uppercase tracking-wider">Name</label>
+                        <label className={labelClass}>Name</label>
                         <input
                           type="text"
                           placeholder="Office"
                           value={config.reportPrinterName}
                           onChange={e => setConfig(p => ({ ...p, reportPrinterName: e.target.value }))}
-                          className="w-full bg-background border border-border rounded-lg px-3 py-2.5 text-sm text-foreground focus:outline-none focus:border-indigo-500/50"
+                          className={fieldClass}
                         />
                       </div>
                       <div className="sm:col-span-2">
-                        <label className="block text-xs font-medium text-muted-foreground mb-2 uppercase tracking-wider">IP Address</label>
+                        <label className={labelClass}>IP address</label>
                         <input
                           type="text"
                           placeholder="172.20.15.157"
                           value={config.reportPrinterIp}
                           onChange={e => setConfig(p => ({ ...p, reportPrinterIp: e.target.value }))}
-                          className="w-full bg-background border border-border rounded-lg px-3 py-2.5 text-sm text-foreground focus:outline-none focus:border-indigo-500/50 font-mono"
+                          className={`${fieldClass} font-mono`}
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-medium text-muted-foreground mb-2 uppercase tracking-wider">Port</label>
+                        <label className={labelClass}>Port</label>
                         <input
                           type="text"
                           placeholder="9100"
                           value={config.reportPrinterPort}
                           onChange={e => setConfig(p => ({ ...p, reportPrinterPort: e.target.value }))}
-                          className="w-full bg-background border border-border rounded-lg px-3 py-2.5 text-sm text-foreground focus:outline-none focus:border-indigo-500/50 font-mono"
+                          className={`${fieldClass} font-mono`}
                         />
                       </div>
                     </div>
-                    <div className="flex flex-wrap items-center gap-3">
+                    <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
                         onClick={() => void handleTestReportPrinter()}
                         disabled={reportPingRunning || !validatePrinterEndpoint(config.reportPrinterIp, config.reportPrinterPort).ok}
-                        className="flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-medium transition-all border border-border text-muted-foreground hover:text-foreground hover:bg-muted/50 disabled:opacity-50 disabled:cursor-not-allowed"
+                        className={btnGhost}
                       >
-                        {reportPingRunning ? (
-                          <>
-                            <span className="w-3.5 h-3.5 border-2 border-current border-t-transparent rounded-full animate-spin" />
-                            Pinging…
-                          </>
-                        ) : (
-                          <>
-                            <Wifi size={14} />
-                            Test (5 pings)
-                          </>
-                        )}
+                        {reportPingRunning ? 'Testing…' : 'Test connection'}
                       </button>
                       <PrinterPingIndicators slots={reportPingSlots} />
-                      {pingSummary(reportPingSlots) && (
-                        <span className="text-xs text-muted-foreground tabular-nums">{pingSummary(reportPingSlots)}</span>
-                      )}
+                      {pingSummary(reportPingSlots) ? (
+                        <span className="text-[13px] text-muted-foreground tabular-nums">{pingSummary(reportPingSlots)}</span>
+                      ) : null}
                     </div>
-                    {reportPingDetail && (
-                      <p className={`text-[11px] ${reportPingSlots.some(s => s === 'ok') ? 'text-sky-400/90' : 'text-rose-400/90'}`}>
-                        {reportPingDetail}
-                      </p>
-                    )}
-                  </div>
+                    {reportPingDetail ? (
+                      <p className="text-[13px] text-muted-foreground">{reportPingDetail}</p>
+                    ) : null}
+                  </section>
 
-                  {/* ── Zone Printer Assignment ────────────────────────────── */}
-                  <div>
-                    <div className="flex items-center gap-2 mb-1">
-                      <div className="w-5 h-5 rounded bg-primary/15 flex items-center justify-center">
-                        <Printer size={11} className="text-primary" />
-                      </div>
-                      <p className="text-sm font-semibold text-foreground">Zone Printer Assignment</p>
+                  <section className="space-y-4 border-t border-border pt-8">
+                    <div>
+                      <h3 className="text-sm font-medium text-foreground">Long report printer by zone</h3>
+                      <p className="text-[13px] text-muted-foreground mt-0.5">Choose a zone on Reports, then Print long report. Click outside a field to save. Empty IP uses that zone&apos;s receipt printer.</p>
                     </div>
-                    <p className="text-xs text-muted-foreground mb-4">
-                      Click <strong className="text-foreground font-medium">Add Printer</strong>, enter the printer name and network address, then click outside the field to save.
-                      Mark one printer as <strong className="text-foreground font-medium">Default</strong> for each zone.
-                    </p>
+                    {zonePrintersLoading ? (
+                      <p className="text-sm text-muted-foreground py-6 text-center">Loading zone report printers…</p>
+                    ) : (
+                      <div className="space-y-4">
+                        {zonePrinters.map(zp => {
+                          const key = `${zp.zoneId}:report`;
+                          const pingSlots = zonePingSlots[key] ?? idlePingSlots();
+                          const pingRunning = zonePingRunning[key] ?? false;
+                          return (
+                            <div key={`report-${zp.zoneId}`} className="border border-border rounded-md p-3 md:p-4 space-y-3">
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span
+                                  className="w-2 h-2 rounded-full flex-shrink-0"
+                                  style={{ backgroundColor: zp.zoneColor }}
+                                />
+                                <span className="text-[13px] font-medium text-foreground truncate">{zp.zoneName}</span>
+                              </div>
+                              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                                <div>
+                                  <label className={labelClass}>Name</label>
+                                  <input
+                                    type="text"
+                                    placeholder={zp.zoneName}
+                                    value={zp.reportPrinterName}
+                                    onChange={e => updateZoneReportPrinterField(zp.zoneId, 'reportPrinterName', e.target.value)}
+                                    onBlur={() => void saveZoneReportPrinter(zp.zoneId)}
+                                    className={fieldClass}
+                                    disabled={!canManagePrinters}
+                                  />
+                                </div>
+                                <div className="sm:col-span-2">
+                                  <label className={labelClass}>IP address</label>
+                                  <input
+                                    type="text"
+                                    placeholder="172.20.15.157"
+                                    value={zp.reportPrinterIp}
+                                    onChange={e => updateZoneReportPrinterField(zp.zoneId, 'reportPrinterIp', e.target.value)}
+                                    onBlur={() => void saveZoneReportPrinter(zp.zoneId)}
+                                    className={`${fieldClass} font-mono`}
+                                    disabled={!canManagePrinters}
+                                  />
+                                </div>
+                                <div>
+                                  <label className={labelClass}>Port</label>
+                                  <input
+                                    type="text"
+                                    placeholder="9100"
+                                    value={zp.reportPrinterPort}
+                                    onChange={e => updateZoneReportPrinterField(zp.zoneId, 'reportPrinterPort', e.target.value)}
+                                    onBlur={() => void saveZoneReportPrinter(zp.zoneId)}
+                                    className={`${fieldClass} font-mono`}
+                                    disabled={!canManagePrinters}
+                                  />
+                                </div>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => void handleTestZoneReportPrinter(zp.zoneId)}
+                                  disabled={pingRunning || !validatePrinterEndpoint(zp.reportPrinterIp, zp.reportPrinterPort).ok}
+                                  className={btnGhost}
+                                >
+                                  {pingRunning ? 'Testing…' : 'Test connection'}
+                                </button>
+                                <PrinterPingIndicators slots={pingSlots} />
+                                {pingSummary(pingSlots) ? (
+                                  <span className="text-[13px] text-muted-foreground tabular-nums">{pingSummary(pingSlots)}</span>
+                                ) : null}
+                              </div>
+                              {zonePingDetail[key] ? (
+                                <p className="text-[13px] text-muted-foreground">{zonePingDetail[key]}</p>
+                              ) : null}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </section>
+
+                  <section className="space-y-4 border-t border-border pt-8">
+                    <div>
+                      <h3 className="text-sm font-medium text-foreground">Zone printers</h3>
+                      <p className="text-[13px] text-muted-foreground mt-0.5">Add a printer, then click outside the field to save. One default per zone.</p>
+                    </div>
 
                     {zonePrintersLoading ? (
                       <p className="text-sm text-muted-foreground py-6 text-center">Loading zone printers…</p>
                     ) : (
                     <div className="space-y-4">
                       {zonePrinters.map(zp => (
-                        <div key={zp.zoneId} className="rounded-xl border border-border bg-background/50 overflow-hidden">
-                          {/* Zone header */}
-                          <div className="flex items-center justify-between px-4 py-3 border-b border-border/50 bg-muted/20">
-                            <div className="flex items-center gap-2">
+                        <div key={zp.zoneId} className="border border-border rounded-md overflow-hidden">
+                          <div className="flex items-center justify-between px-3 py-2 border-b border-border">
+                            <div className="flex items-center gap-2 min-w-0">
                               <span
-                                className="w-3 h-3 rounded-full flex-shrink-0"
+                                className="w-2 h-2 rounded-full flex-shrink-0"
                                 style={{ backgroundColor: zp.zoneColor }}
                               />
-                              <span className="text-sm font-semibold text-foreground">{zp.zoneName}</span>
-                              <span className="text-xs text-muted-foreground">({zp.printers.length} printer{zp.printers.length !== 1 ? 's' : ''})</span>
+                              <span className="text-[13px] font-medium text-foreground truncate">{zp.zoneName}</span>
+                              <span className="text-[12px] text-muted-foreground">{zp.printers.length}</span>
                             </div>
-                            <button
-                              onClick={() => addPrinterToZone(zp.zoneId)}
-                              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-primary/30 text-primary hover:bg-primary/10 transition-all"
-                            >
+                            {canManagePrinters ? (
+                            <button type="button" onClick={() => addPrinterToZone(zp.zoneId)} className={btnGhost}>
                               <Plus size={12} />
-                              Add Printer
+                              Add
                             </button>
+                            ) : null}
                           </div>
 
                           {/* Printer rows */}
                           <div className="divide-y divide-border/40">
                             {zp.printers.length === 0 && (
-                              <p className="p-4 text-xs text-muted-foreground text-center">
-                                No printers for this zone — click Add Printer.
-                              </p>
+                              <p className="px-3 py-4 text-[13px] text-muted-foreground">No printers in this zone.</p>
                             )}
                             {zp.printers.map((printer, idx) => {
                               const key = `${zp.zoneId}:${printer.id}`;
@@ -888,9 +977,8 @@ export default function AdminConfigPage() {
                                       <button
                                         type="button"
                                         onClick={() => removePrinterFromZone(zp.zoneId, printer.id)}
-                                        className="flex items-center gap-1 px-2 py-1 rounded-lg text-xs text-rose-400 hover:bg-rose-500/10 border border-rose-500/20 transition-all"
+                                        className="text-[13px] text-muted-foreground hover:text-foreground"
                                       >
-                                        <Trash2 size={11} />
                                         Remove
                                       </button>
                                     )}
@@ -899,36 +987,36 @@ export default function AdminConfigPage() {
                                   <div className="space-y-2">
                                     <div className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_5rem_auto] gap-2 items-end">
                                       <div>
-                                        <label className="block text-xs text-muted-foreground mb-1.5 uppercase tracking-wider">Name</label>
+                                        <label className={labelClass}>Name</label>
                                         <input
                                           type="text"
                                           placeholder="VIP Bar Printer"
                                           value={printer.name}
                                           onChange={e => updatePrinterField(zp.zoneId, printer.id, 'name', e.target.value)}
                                           onBlur={() => handlePrinterFieldBlur(zp.zoneId, printer.id)}
-                                          className="w-full bg-background border border-border rounded-lg px-3 py-2 text-sm text-foreground focus:outline-none focus:border-primary/50"
+                                          className={fieldClass}
                                         />
                                       </div>
                                       <div>
-                                        <label className="block text-xs text-muted-foreground mb-1.5 uppercase tracking-wider">IP</label>
+                                        <label className={labelClass}>IP</label>
                                         <input
                                           type="text"
                                           placeholder="192.168.1.100"
                                           value={printer.printerIp}
                                           onChange={e => updatePrinterField(zp.zoneId, printer.id, 'printerIp', e.target.value)}
                                           onBlur={() => handlePrinterFieldBlur(zp.zoneId, printer.id)}
-                                          className="w-full bg-background border border-border rounded-lg px-3 py-2 text-sm text-foreground focus:outline-none focus:border-primary/50 font-mono"
+                                          className={`${fieldClass} font-mono`}
                                         />
                                       </div>
                                       <div>
-                                        <label className="block text-xs text-muted-foreground mb-1.5 uppercase tracking-wider">Port</label>
+                                        <label className={labelClass}>Port</label>
                                         <input
                                           type="text"
                                           placeholder="9100"
                                           value={String(printer.printerPort ?? 9100)}
                                           onChange={e => updatePrinterField(zp.zoneId, printer.id, 'printerPort', e.target.value)}
                                           onBlur={() => handlePrinterFieldBlur(zp.zoneId, printer.id)}
-                                          className="w-full bg-background border border-border rounded-lg px-3 py-2 text-sm text-foreground focus:outline-none focus:border-primary/50 font-mono"
+                                          className={`${fieldClass} font-mono`}
                                         />
                                       </div>
                                       <label className="flex items-center gap-2 pb-2 cursor-pointer select-none">
@@ -955,26 +1043,19 @@ export default function AdminConfigPage() {
                                             ? 'Test connection ×5'
                                             : 'Enter a valid IP (e.g. 192.168.1.100) and port'
                                         }
-                                        className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium transition-all border border-border text-muted-foreground hover:text-foreground hover:bg-muted/50 whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
+                                        className={btnGhost}
                                       >
-                                        {pingRunning ? (
-                                          <><span className="w-3 h-3 border-2 border-current border-t-transparent rounded-full animate-spin" />Ping…</>
-                                        ) : (
-                                          <><Wifi size={12} />Test ×5</>
-                                        )}
+                                        {pingRunning ? 'Testing…' : 'Test'}
                                       </button>
                                       <PrinterPingIndicators slots={pingSlots} />
                                       {pingSummary(pingSlots) && (
                                         <span className="text-[10px] text-muted-foreground tabular-nums">{pingSummary(pingSlots)}</span>
                                       )}
-                                      {zonePingDetail[key] && (
-                                        <span className={`text-[10px] w-full ${pingSlots.some(s => s === 'ok') ? 'text-sky-400/90' : 'text-rose-400/90'}`}>
+                                      {zonePingDetail[key] ? (
+                                        <span className="text-[12px] text-muted-foreground w-full">
                                           {zonePingDetail[key]}
                                         </span>
-                                      )}
-                                      <span className="text-[10px] text-muted-foreground font-mono truncate max-w-[8rem]" title={printer.id}>
-                                        id: {printer.id.slice(0, 8)}…
-                                      </span>
+                                      ) : null}
                                     </div>
                                   </div>
                                 </div>
@@ -985,94 +1066,73 @@ export default function AdminConfigPage() {
                       ))}
                     </div>
                     )}
-
-                  </div>
-
-                  {/* Setup Notes */}
-                  <div className="p-4 rounded-xl bg-muted/20 border border-border text-xs text-muted-foreground space-y-1">
-                    <p className="font-medium text-foreground text-sm mb-2">Setup tips</p>
-                    <p>• Keep each printer on the same network as this terminal.</p>
-                    <p>• Most network receipt printers use port <span className="font-mono text-foreground">9100</span>.</p>
-                    <p>• Use a fixed address for each printer so it does not change after a reboot.</p>
-                    <p>• Zone printers override the venue default for that floor area.</p>
-                    <p>• Use <strong className="text-foreground">Test</strong> to confirm a printer is reachable before service.</p>
-                    <p>• Route kitchen tickets by category under <strong className="text-foreground">Category Printer</strong>.</p>
-                  </div>
+                  </section>
                 </div>
               )}
 
               {/* Category → printer routing */}
               {activeSection === 'categoryPrinter' && (
                 <div className="space-y-6">
-                  <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="flex items-start justify-between gap-3">
                     <div>
-                      <h2 className="text-base font-semibold text-foreground mb-1">Category Printer</h2>
-                      <p className="text-sm text-muted-foreground">
-                        Assign kitchen printers to menu categories for food and drink tickets.
-                        Receipt printers are configured separately under Printers.
-                      </p>
+                      <h2 className="text-base font-semibold text-foreground">Kitchen printers</h2>
+                      <p className="text-sm text-muted-foreground mt-1">Route tickets by menu category. Guest receipts are under Receipt printers.</p>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => setRoutingReloadToken((t) => t + 1)}
-                      className="flex items-center gap-1.5 px-3 py-2 rounded-lg border border-border text-xs text-muted-foreground hover:text-foreground"
-                    >
-                      <RotateCcw size={12} />
+                    <button type="button" onClick={() => setRoutingReloadToken((t) => t + 1)} className={btnGhost}>
                       Refresh
                     </button>
                   </div>
-
                   <CategoryPrinterSettings reloadToken={routingReloadToken} />
                 </div>
               )}
 
+              {activeSection === 'access' && (
+                <StaffAccessRules />
+              )}
+
               {/* House Rules */}
               {activeSection === 'rules' && (
-                <div className="space-y-4">
+                <div className="space-y-4 max-w-4xl">
                   <div>
-                    <h2 className="text-base font-semibold text-foreground mb-1">House Rules</h2>
-                    <p className="text-sm text-muted-foreground">These rules are displayed to staff and can be printed on venue materials.</p>
+                    <h2 className="text-base font-semibold text-foreground">House rules</h2>
+                    <p className="text-sm text-muted-foreground mt-1">Shown to staff. Not the same as Staff access.</p>
                   </div>
                   <textarea
                     value={config.houseRules}
                     onChange={e => setConfig(p => ({ ...p, houseRules: e.target.value }))}
                     rows={14}
-                    className="w-full bg-background border border-border rounded-xl px-4 py-3 text-sm text-foreground focus:outline-none focus:border-primary/50 resize-none leading-relaxed"
-                    placeholder="Enter venue house rules…"
+                    className="w-full min-h-[16rem] px-3 py-2.5 rounded-md border border-border bg-background text-sm text-foreground focus:outline-none focus:ring-1 focus:ring-foreground/20 resize-y leading-relaxed"
+                    placeholder="Venue house rules"
                   />
-                  <p className="text-xs text-muted-foreground">{config.houseRules.length} characters</p>
+                  <p className="text-[12px] text-muted-foreground">{config.houseRules.length} characters</p>
                 </div>
               )}
 
               {/* Receipt Layout */}
               {activeSection === 'receipt' && (
-                <div className="space-y-6">
+                <div className="space-y-6 max-w-4xl">
                   <div>
-                    <h2 className="text-base font-semibold text-foreground mb-1">Receipt Layout</h2>
-                    <p className="text-sm text-muted-foreground">
-                      Customize the guest receipt header and footer, then pick a ticket below to review bill check, paid receipt, kitchen, cancel, change table, or moving food.
-                    </p>
+                    <h2 className="text-base font-semibold text-foreground">Receipt layout</h2>
+                    <p className="text-sm text-muted-foreground mt-1">Header and footer printed on guest tickets.</p>
                   </div>
-
                   <div>
-                    <label className="block text-xs font-medium text-muted-foreground mb-2 uppercase tracking-wider">Receipt Header</label>
+                    <label className={labelClass}>Header</label>
                     <textarea
                       value={config.receiptHeader}
                       onChange={e => setConfig(p => ({ ...p, receiptHeader: e.target.value }))}
                       rows={3}
-                      className="w-full bg-background border border-border rounded-xl px-4 py-3 text-sm text-foreground focus:outline-none focus:border-primary/50 resize-none font-mono"
-                      placeholder="Venue name, address, phone…"
+                      className="w-full px-3 py-2.5 rounded-md border border-border bg-background text-sm text-foreground focus:outline-none focus:ring-1 focus:ring-foreground/20 resize-y font-mono"
+                      placeholder="Venue name, address"
                     />
                   </div>
-
                   <div>
-                    <label className="block text-xs font-medium text-muted-foreground mb-2 uppercase tracking-wider">Receipt Footer</label>
+                    <label className={labelClass}>Footer</label>
                     <textarea
                       value={config.receiptFooter}
                       onChange={e => setConfig(p => ({ ...p, receiptFooter: e.target.value }))}
                       rows={3}
-                      className="w-full bg-background border border-border rounded-xl px-4 py-3 text-sm text-foreground focus:outline-none focus:border-primary/50 resize-none font-mono"
-                      placeholder="Thank you message, social handles…"
+                      className="w-full px-3 py-2.5 rounded-md border border-border bg-background text-sm text-foreground focus:outline-none focus:ring-1 focus:ring-foreground/20 resize-y font-mono"
+                      placeholder="Thank you message"
                     />
                   </div>
 
@@ -1084,7 +1144,6 @@ export default function AdminConfigPage() {
                 </div>
               )}
 
-            </div>
           </div>
         </div>
       </div>

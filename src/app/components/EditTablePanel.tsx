@@ -4,6 +4,7 @@ import React, { useEffect, useState } from 'react';
 import { Trash2, Save, AlertCircle } from 'lucide-react';
 import { clampTableScale, MAX_TABLE_SCALE, MIN_TABLE_SCALE, type TableData, type TableShape } from './floorData';
 import { useAuthRole } from '@/hooks/useAuthUser';
+import { hasAccess } from '@/lib/accessRules';
 import TableShapePicker from './TableShapePicker';
 
 interface EditTablePanelProps {
@@ -35,7 +36,7 @@ export default function EditTablePanel({
   const [label, setLabel] = useState('');
   const [shape, setShape] = useState<TableShape>('rect');
   const [deleteConfirm, setDeleteConfirm] = useState(false);
-  const isAdmin = useAuthRole() === 'Admin';
+  const canDeleteTable = hasAccess(useAuthRole(), 'pos.delete_table');
 
   useEffect(() => {
     setLabel(table?.label ?? '');
@@ -133,7 +134,7 @@ export default function EditTablePanel({
         />
       </div>
 
-      {isAdmin && (
+      {canDeleteTable && (
       <div className="pt-2 border-t border-border">
         {!canDelete && (
           <p className="text-[10px] text-amber-400/90 bg-amber-500/10 border border-amber-500/20 rounded-lg px-3 py-2 flex gap-2 mb-3">

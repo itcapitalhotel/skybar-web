@@ -6,6 +6,7 @@ import LockModal from '@/components/LockModal';
 import { CalendarRange, Plus, ChevronLeft, ChevronRight, Clock, MapPin, Edit3, Trash2, X, CheckCircle, Users, ToggleLeft, ToggleRight, Search } from 'lucide-react';
 import { zonesApi, rosterApi } from '@/lib/api/client';
 import { useAuthRole } from '@/hooks/useAuthUser';
+import { hasAccess } from '@/lib/accessRules';
 import type {
   AvailabilityStatus,
   ShiftType,
@@ -61,7 +62,9 @@ function fmtDisplay(d: Date) {
 // ─── Main Page ────────────────────────────────────────────────────────────────
 
 export default function WeeklyRosterPage() {
-  const canDelete = useAuthRole() === 'Admin';
+  const rosterRole = useAuthRole();
+  const canManage = hasAccess(rosterRole, 'roster.manage');
+  const canDelete = canManage;
   const [isLocked, setIsLocked] = useState(false);
   const [shifts, setShifts] = useState<StaffShift[]>([]);
   const [availability, setAvailability] = useState<StaffAvailability[]>([]);
@@ -226,6 +229,7 @@ export default function WeeklyRosterPage() {
             <button onClick={nextWeek} className="p-2 rounded-lg bg-muted/40 border border-border text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-all">
               <ChevronRight size={16} />
             </button>
+            {canManage ? (
             <button
               onClick={openCreate}
               className="flex items-center gap-1.5 px-3 md:px-4 py-2 rounded-lg bg-primary text-primary-foreground text-sm font-medium hover:opacity-90 transition-all"
@@ -233,6 +237,7 @@ export default function WeeklyRosterPage() {
               <Plus size={15} />
               <span className="hidden sm:inline">Add </span>Shift
             </button>
+            ) : null}
           </div>
         </div>
 
@@ -351,7 +356,7 @@ export default function WeeklyRosterPage() {
                                         key={shift.id}
                                         className="rounded-lg px-2 py-1.5 text-[10px] cursor-pointer group relative"
                                         style={{ background: sc.bg, border: `1px solid ${sc.border}` }}
-                                        onClick={() => openEdit(shift)}
+                                        onClick={() => { if (canManage) openEdit(shift); }}
                                       >
                                         <div className="flex items-center justify-between gap-1">
                                           <span className="font-bold truncate" style={{ color: sc.text }}>{shift.startTime}–{shift.endTime}</span>

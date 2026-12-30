@@ -15,7 +15,7 @@ import {
   uniqueChecks,
   type ReportRates,
 } from '@/app/reports/reportDocumentHelpers';
-import { billedLineTotal, isFreeLine } from '@/lib/orderFree';
+import { billedLineTotal, lineFreeQty } from '@/lib/orderFree';
 
 export type AnalyticsBucket = 'hourly' | 'daily' | 'weekly' | 'monthly' | 'yearly';
 
@@ -204,7 +204,7 @@ export function itemsFromChecks(
       const category = String(item.categoryType || 'Other');
       const qty = Math.max(0, Number(item.qty) || 0);
       if (qty <= 0) continue;
-      const freeQty = isFreeLine(item) ? qty : 0;
+      const freeQty = lineFreeQty(item);
       const revenue = share > 0 ? billedLineTotal(item) * share : 0;
       const prev = map.get(name) ?? { name, qty: 0, revenue: 0, category, freeQty: 0 };
       prev.qty += qty;

@@ -674,30 +674,30 @@ const API_SECTIONS: Section[] = [
         path: '/api/menu/category-printers/mappings',
         description:
           'All category → kitchen printer mappings for Admin Config (one list per category). Do not use GET /kitchen-printers as the tab editor list.',
-        response: `[ { "categoryId": "cocktails", "categoryLabel": "Cocktails", "printers": [ { "id": "ks-001", "name": "Bar", "printerIp": "192.168.1.50", "printerPort": 9100 } ] } ]`,
+        response: `[ { "categoryId": "cocktails", "categoryLabel": "Cocktails", "printers": [ { "id": "ks-001", "name": "Bar", "printerIp": "192.168.1.50", "printerPort": 9100, "zoneIds": [] } ] } ]`,
         auth: 'Bearer Token (Admin)',
       },
       {
         method: 'GET',
         path: '/api/menu/category-printers/{categoryId}',
         description:
-          'Preferred Admin tab load — printers linked to this category only (wrapped object, use response.printers).',
-        response: `{ "categoryId": "cocktails", "categoryLabel": "Cocktails", "printers": [ { "id": "ks-001", "name": "Bar", "printerIp": "192.168.1.50", "printerPort": 9100 } ] }`,
+          'Preferred Admin tab load — printers linked to this category only (wrapped object, use response.printers). zoneIds [] = all zones.',
+        response: `{ "categoryId": "cocktails", "categoryLabel": "Cocktails", "printers": [ { "id": "ks-001", "name": "Bar", "printerIp": "192.168.1.50", "printerPort": 9100, "zoneIds": [] } ] }`,
         auth: 'Bearer Token (Admin)',
       },
       {
         method: 'GET',
         path: '/api/menu/categories/{categoryId}/printers',
         description: 'Alternate path — same wrapped shape as GET /menu/category-printers/{categoryId}.',
-        response: `{ "categoryId": "cocktails", "printers": [ { "id": "ks-001", "name": "Bar", "printerIp": "192.168.1.50", "printerPort": 9100 } ] }`,
+        response: `{ "categoryId": "cocktails", "printers": [ { "id": "ks-001", "name": "Bar", "printerIp": "192.168.1.50", "printerPort": 9100, "zoneIds": [] } ] }`,
         auth: 'Bearer Token (Admin)',
       },
       {
         method: 'PUT',
         path: '/api/menu/categories/{categoryId}/printers',
-        description: 'Save full printers array for category (name, IP, port; id optional on new rows).',
-        requestBody: `{ "printers": [ { "name": "Bar", "printerIp": "192.168.1.50", "printerPort": 9100 } ] }`,
-        response: `{ "categoryId": "cocktails", "printers": [ { "id": "ks-001", "name": "Bar", "printerIp": "192.168.1.50", "printerPort": 9100 } ] }`,
+        description: 'Save printers for this category. zoneIds [] = all zones; ["id"] = only those zones. Omit zoneIds to leave saved zones unchanged. Unknown zone id → "Zone not found: …".',
+        requestBody: `{ "printers": [ { "name": "Sky Area", "printerIp": "172.20.15.158", "printerPort": 9100, "zoneIds": ["zoneId1", "zoneId2"] } ] }`,
+        response: `{ "categoryId": "cocktails", "printers": [ { "id": "ks-001", "name": "Sky Area", "printerIp": "172.20.15.158", "printerPort": 9100, "zoneIds": ["zoneId1", "zoneId2"] } ] }`,
         auth: 'Bearer Token (Admin)',
       },
       {
@@ -1469,6 +1469,21 @@ const API_SECTIONS: Section[] = [
   "receiptHeader": "SkyBar Rooftop Lounge\\nLevel 32, Skyline Tower",
   "receiptFooter": "Thank you for visiting SkyBar!"
 }`,
+        auth: 'Bearer Token (Admin)',
+      },
+      {
+        method: 'GET',
+        path: '/api/access-rules',
+        description: 'Catalog of clickable staff rules plus which roles have them. Admin always has every rule. Used by Admin Config → Staff Access.',
+        response: `{ "roles": ["Admin","Manager","Supervisor","Finance","Service","Bartender","Cashier"], "rules": [{ "id": "nav.floor", "group": "Pages", "label": "Floor Map", "description": "Open tables…" }], "assignments": { "Manager": ["nav.floor","pos.pay"] } }`,
+        auth: 'Bearer Token (any signed-in staff)',
+      },
+      {
+        method: 'PUT',
+        path: '/api/access-rules',
+        description: 'Replace role assignments. Unknown rule id → error. Admin assignments are ignored (always all rules).',
+        requestBody: `{ "assignments": { "Bartender": ["nav.floor", "nav.split_merge", "pos.pay"] } }`,
+        response: `{ "roles": ["Admin","Manager"], "rules": [], "assignments": { "Bartender": ["nav.floor"] } }`,
         auth: 'Bearer Token (Admin)',
       },
       {

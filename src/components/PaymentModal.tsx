@@ -1,12 +1,14 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { X, CreditCard, Banknote, QrCode, BedDouble, Ticket, CheckCircle2, ChevronRight, Printer } from 'lucide-react';
 import { toast } from 'sonner';
 import { menuApi, menuCategoryApi, paymentsApi, receiptsApi } from '@/lib/api/client';
 import { applyVenueRates, loadVenueRates, venueGrossMultiplier, DEFAULT_VENUE_RATES } from '@/lib/venueRates';
 import { billDiscountHasValue, clearBillDiscount, readBillDiscount, writeBillDiscount, type BillDiscountDraft } from '@/lib/billDiscountDraft';
 import { getAuthUser } from '@/lib/api/config';
+import { useAuthRole } from '@/hooks/useAuthUser';
+import { hasAccess } from '@/lib/accessRules';
 import type { EntType, PaymentMethod } from '@/lib/api/types';
 import { formatChangeRiel, parseRielInput, rielToUsd, usdToRiel } from '@/lib/receiptMoney';
 import { collectAmountDue, depositMethodLabel } from '@/lib/bookingDeposit';
@@ -17,7 +19,7 @@ import {
   buildMenuCategoryLookup,
   type ReportLineItemLike,
 } from '@/app/reports/reportDocumentHelpers';
-import { isFreeLine } from '@/lib/orderFree';
+import { billedLineTotal } from '@/lib/orderFree';
 
 interface PaymentModalProps {
   isOpen: boolean;
@@ -151,7 +153,7 @@ function priceTableDraft(
         .map((it) => {
           const id = String(it.id);
           const line = draft.itemDiscounts[id] ?? { amount: '', percent: '' };
-          const lineTotal = Math.round((Number(it.unitPrice) || 0) * (Number(it.qty) || 1) * 100) / 100;
+          const lineTotal = billedLineTotal(it);
           const fixed = moneyInput(line.amount);
           const pct = percentInput(line.percent);
           const fromPercent = percentMoney(pct, lineTotal);
@@ -270,6 +272,12 @@ export default function PaymentModal({
   depositMethod,
 }: PaymentModalProps) {
   const billCheck = purpose === 'bill-check';
+  const role = useAuthRole();
+  const canComp = hasAccess(role, 'pos.comp');
+  const canDiscount = hasAccess(role, 'pos.discount');
+  const canEnt = hasAccess(role, 'pos.ent');
+  const canPay = hasAccess(role, 'pos.pay');
+  const canDiscountSection = canComp || canDiscount;
   const tableName = (() => {
     const name = (tableLabel ?? '').trim();
     if (!name || name === tableId) return 'Table';
@@ -305,8 +313,20 @@ export default function PaymentModal({
   const draftReadyFor = useRef<string | null>(null);
 
   const discountableItems = (orderLineItems ?? []).filter(
-    (it) => it.id && (it.status == null || it.status !== 'Voided') && !isFreeLine(it),
+    (it) => it.id && (it.status == null || it.status !== 'Voided') && billedLineTotal(it) > 0,
   );
+
+  const billedFromLines = useMemo(() => {
+    const lines = orderLineItems ?? [];
+    if (!lines.length) return null;
+    const net = lines.reduce((sum, item) => sum + billedLineTotal(item), 0);
+    return applyVenueRates(net, rates);
+  }, [orderLineItems, rates]);
+
+  const chargeSubtotal = billedFromLines?.subtotal ?? subtotal;
+  const chargeService = billedFromLines?.serviceCharge ?? serviceCharge;
+  const chargeVat = billedFromLines?.vat ?? vat;
+  const chargeTotal = billedFromLines?.total ?? total;
 
   useEffect(() => {
     if (!isOpen) {
@@ -426,7 +446,7 @@ export default function PaymentModal({
   const drinkPercent = drinkOn ? percentInput(discountDrinkPercent) : 0;
   const foodBase = foodSubtotalCap ?? 0;
   const drinkBase = drinkSubtotalCap ?? 0;
-  const billPercentAmount = percentMoney(billPercent, total);
+  const billPercentAmount = percentMoney(billPercent, chargeTotal);
   const foodPercentAmount = percentMoney(foodPercent, foodBase);
   const drinkPercentAmount = percentMoney(drinkPercent, drinkBase);
 
@@ -434,7 +454,7 @@ export default function PaymentModal({
     ? discountableItems.map((it) => {
         const id = String(it.id);
         const draft = itemDiscountDrafts[id] ?? { amount: '', percent: '' };
-        const lineTotal = Math.round((Number(it.unitPrice) || 0) * (Number(it.qty) || 1) * 100) / 100;
+        const lineTotal = billedLineTotal(it);
         const fixed = moneyInput(draft.amount);
         const pct = percentInput(draft.percent);
         const fromPercent = percentMoney(pct, lineTotal);
@@ -450,7 +470,7 @@ export default function PaymentModal({
     billDiscount + foodDiscount + drinkDiscount + itemsDiscountSum
     + billPercentAmount + foodPercentAmount + drinkPercentAmount
   ) * 100) / 100;
-  const totalAfterDiscount = Math.max(0, Math.round((total - discountSum) * 100) / 100);
+  const totalAfterDiscount = Math.max(0, Math.round((chargeTotal - discountSum) * 100) / 100);
   const deposit = Math.max(0, Number(depositAmount) || 0);
   const amountDue = collectAmountDue(totalAfterDiscount, deposit);
   const method = selectedMethods[0] ?? 'card';
@@ -542,7 +562,7 @@ export default function PaymentModal({
     const posted = priceTableDraft(
       tableDraft,
       orderLineItems ?? [],
-      total,
+      chargeTotal,
       foodSubtotalCap ?? 0,
       drinkSubtotalCap ?? 0,
       Math.max(0, Number(depositAmount) || 0),
@@ -564,6 +584,30 @@ export default function PaymentModal({
       tipAmount,
       amountDue,
     } = posted;
+
+    const usedFullComp = billPercent >= 100 || foodPercent >= 100 || drinkPercent >= 100
+      || itemDiscountRows.some((r) => r.pct >= 100 || (r.lineTotal > 0 && r.lineDiscount >= r.lineTotal));
+    const usedPartialDiscount = (discountSum > 0 && !usedFullComp)
+      || (billPercent > 0 && billPercent < 100)
+      || (foodPercent > 0 && foodPercent < 100)
+      || (drinkPercent > 0 && drinkPercent < 100)
+      || itemDiscountRows.some((r) => r.lineDiscount > 0 && r.pct < 100 && r.lineDiscount < r.lineTotal);
+    if (usedFullComp && !canComp) {
+      toast.error('Complimentary / 100% discount is not allowed for this role');
+      return;
+    }
+    if (usedPartialDiscount && !canDiscount) {
+      toast.error('Discount under 100% is not allowed for this role');
+      return;
+    }
+    if (!billCheck && selectedMethods.includes('ent') && !canEnt) {
+      toast.error('ENT payment is not allowed for this role');
+      return;
+    }
+    if (!billCheck && !canPay) {
+      toast.error('Taking payment is not allowed for this role');
+      return;
+    }
 
     if (!billCheck && amountDue > 0) {
       if (selectedMethods.includes('card') && !cardNumber.trim()) {
@@ -609,7 +653,7 @@ export default function PaymentModal({
       toast.error('Enter a $ or % discount on at least one item');
       return;
     }
-    if (discountSum - total > 0.009) {
+    if (discountSum - chargeTotal > 0.009) {
       toast.error('Discounts cannot be more than the bill total');
       return;
     }
@@ -624,10 +668,13 @@ export default function PaymentModal({
 
     setProcessing(true);
     try {
-      const billed = applyVenueRates(subtotal ?? total / venueGrossMultiplier(rates), rates);
-      const resolvedSubtotal = subtotal ?? billed.subtotal;
-      const resolvedService = serviceCharge ?? billed.serviceCharge;
-      const resolvedVat = vat ?? billed.vat;
+      const billed = applyVenueRates(
+        chargeSubtotal ?? chargeTotal / venueGrossMultiplier(rates),
+        rates,
+      );
+      const resolvedSubtotal = chargeSubtotal ?? billed.subtotal;
+      const resolvedService = chargeService ?? billed.serviceCharge;
+      const resolvedVat = chargeVat ?? billed.vat;
 
       const authUser = getAuthUser();
       const staffId = authUser?.id;
@@ -704,14 +751,14 @@ export default function PaymentModal({
 
       const result = await paymentsApi.process({
         tableId,
-        guestCount: Math.max(1, guestCount),
+        guestCount: Math.max(0, guestCount),
         method,
         ...(!mixedTender && method === 'ent' ? { entType } : {}),
         ...(selectedMethods.includes('card') ? { cardName, cardNumber: cardNumber.trim() } : {}),
         subtotal: resolvedSubtotal,
         serviceCharge: resolvedService,
         vat: resolvedVat,
-        total,
+        total: chargeTotal,
         foodSubtotal,
         drinkSubtotal,
         ...(selectedMethods.includes('cash') ? { cashTendered } : {}),
@@ -766,12 +813,12 @@ export default function PaymentModal({
     { id: 'cash', label: 'Cash', icon: <Banknote size={18} /> },
     { id: 'qr', label: 'QR Code', icon: <QrCode size={18} /> },
     { id: 'room', label: 'Room Charge', icon: <BedDouble size={18} /> },
-    { id: 'ent', label: 'ENT', icon: <Ticket size={18} /> },
+    ...(canEnt ? [{ id: 'ent' as const, label: 'ENT', icon: <Ticket size={18} /> }] : []),
   ];
 
   return (
-    <div className="fixed inset-0 z-50 modal-overlay flex items-center justify-center p-3 md:p-4">
-      <div className="glass-card-elevated rounded-2xl border border-border w-full max-w-md slide-up max-h-[95vh] overflow-y-auto">
+    <div className="fixed inset-0 z-50 modal-overlay flex items-end sm:items-center justify-center p-0 sm:p-4">
+      <div className="glass-card-elevated rounded-t-2xl sm:rounded-2xl border border-border w-full max-w-md slide-up max-h-[100dvh] sm:max-h-[95dvh] overflow-y-auto pb-[env(safe-area-inset-bottom)]">
         {success ? (
           <div className="p-8 md:p-10 flex flex-col items-center gap-4">
             <div className="w-16 h-16 rounded-full bg-emerald-500/20 border border-emerald-500/30 flex items-center justify-center neon-emerald">
@@ -804,7 +851,7 @@ export default function PaymentModal({
               {discountSum > 0 || deposit > 0 ? (
                 <p className="text-[11px] text-emerald-400 mt-1.5">
                   Total ${totalAfterDiscount.toFixed(2)}
-                  {discountSum > 0 ? ` (bill $${total.toFixed(2)} − discount $${discountSum.toFixed(2)})` : ''}
+                  {discountSum > 0 ? ` (bill $${chargeTotal.toFixed(2)} − discount $${discountSum.toFixed(2)})` : ''}
                   {deposit > 0 ? ` − deposit${depositMethodLabel(depositMethod) ? ` ${depositMethodLabel(depositMethod)}` : ''} $${deposit.toFixed(2)}` : ''}
                 </p>
               ) : null}
@@ -820,6 +867,7 @@ export default function PaymentModal({
               ) : null}
             </div>
 
+            {canDiscountSection ? (
             <div className="mb-4 md:mb-5 space-y-2">
               <label className="text-xs text-muted-foreground block font-medium">Discount</label>
               <div className="grid grid-cols-4 gap-1.5">
@@ -848,10 +896,10 @@ export default function PaymentModal({
               {billOn && (
                 <DiscountKindFields
                   label="Discount on total"
-                  hint={`Bill $${total.toFixed(2)}`}
+                  hint={`Bill $${chargeTotal.toFixed(2)}`}
                   amount={discountTotal}
                   percent={discountTotalPercent}
-                  base={total}
+                  base={chargeTotal}
                   onAmount={setDiscountTotal}
                   onPercent={setDiscountTotalPercent}
                 />
@@ -945,6 +993,7 @@ export default function PaymentModal({
                 </div>
               )}
             </div>
+            ) : null}
 
             <div className="mb-4 md:mb-5">
               <label className="text-xs text-muted-foreground block mb-1.5 font-medium">Tip (optional)</label>
@@ -1235,6 +1284,7 @@ export default function PaymentModal({
               </p>
             )}
 
+            {(!billCheck && !canPay) ? null : (
             <button
               onClick={handleProcess}
               disabled={
@@ -1259,6 +1309,7 @@ export default function PaymentModal({
                 <>Confirm Payment <ChevronRight size={16} /></>
               )}
             </button>
+            )}
           </div>
         )}
       </div>

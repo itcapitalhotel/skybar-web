@@ -14,6 +14,7 @@ import { buildMenuCategoryLookup, buildShopReportCsv, DEFAULT_REPORT_RATES, type
 import Link from 'next/link';
 import DateRangePicker, { businessDateString, todayRange } from '@/components/DateRangePicker';
 import { useAuthRole } from '@/hooks/useAuthUser';
+import { hasAccess } from '@/lib/accessRules';
 import { canViewAudit } from '@/lib/navRoles';
 import { toast } from 'sonner';
 import { analyticsApi, configApi, menuApi, menuCategoryApi, ordersApi, tablesApi, zonesApi } from '@/lib/api/client';
@@ -34,6 +35,7 @@ import type {
   AnalyticsTransactionDetail,
   OrderDetailsPayment,
   PaymentBreakdown,
+  PrintItemSummaryLine,
   PrintItemSummaryResponse,
   TableData,
   ZoneData,
@@ -48,16 +50,210 @@ function openTableLabels(tables: TableData[]): string[] {
     .map((table) => visibleTableLabel(table.label) || 'Unnamed table');
 }
 
-function openTablesMessage(labels: string[]): string {
+function openTablesMessage(labels: string[], zoneLabel?: string): string {
   const shown = labels.slice(0, 8);
   const rest = labels.length - shown.length;
   const list = rest > 0 ? `${shown.join(', ')}, and ${rest} more` : shown.join(', ');
-  return `Close every open table before today's long report. Still open: ${list}.`;
+  const where = zoneLabel ? ` in ${zoneLabel}` : '';
+  return `Close every open table${where} before today's long report. Still open: ${list}.`;
+}
+
+function zoneLongReportPrinter(zone: ZoneData | undefined) {
+  const own = zone?.reportPrinter;
+  if (own?.printerIp?.trim()) {
+    return {
+      name: own.name?.trim() || zone?.label || '',
+      ip: own.printerIp.trim(),
+      port: String(own.printerPort || 9100),
+    };
+  }
+  return { name: '', ip: '', port: '9100' };
+}
+
+function printRequestPrinter(printer: { name: string; ip: string; port: string }) {
+  const printerIp = printer.ip.trim();
+  if (!printerIp) return {};
+  return {
+    printerName: printer.name.trim() || undefined,
+    printerIp,
+    printerPort: Number(printer.port) || 9100,
+  };
 }
 
 function reportRangeIncludesBusinessToday(from: string, to: string): boolean {
   const today = businessDateString();
   return from <= today && to >= today;
+}
+
+function mergePrintSummaryLines(lines: PrintItemSummaryLine[]): Array<{ name: string; qty: number; freeQty: number }> {
+  const merged = new Map<string, { name: string; qty: number; freeQty: number }>();
+  for (const i of lines) {
+    const name = String(i.name ?? '').replace(/\s*[·•]\s*FREE\s*$/i, '').trim() || 'Item';
+    const prev = merged.get(name.toLowerCase());
+    const qty = Number(i.qty) || 0;
+    const freeQty = Number(i.freeQty) || 0;
+    if (prev) {
+      prev.qty += qty;
+      prev.freeQty += freeQty;
+    } else {
+      merged.set(name.toLowerCase(), { name, qty, freeQty });
+    }
+  }
+  return Array.from(merged.values());
+}
+
+function ItemSummaryPrintPreview({
+  result,
+  fallbackFrom,
+  fallbackTo,
+}: {
+  result: PrintItemSummaryResponse;
+  fallbackFrom: string;
+  fallbackTo: string;
+}) {
+  const period =
+    result.from && result.to
+      ? result.from === result.to
+        ? result.from
+        : `${result.from} – ${result.to}`
+      : result.businessDate
+        ? result.businessDate
+        : fallbackFrom === fallbackTo
+          ? fallbackFrom
+          : `${fallbackFrom} – ${fallbackTo}`;
+  const food = mergePrintSummaryLines((result.items ?? []).filter((i) => soldCategoryBucket(i.category) === 'Food'));
+  const drink = mergePrintSummaryLines((result.items ?? []).filter((i) => soldCategoryBucket(i.category) === 'Drink'));
+  const sets = mergePrintSummaryLines(result.sets ?? []);
+  const freeFood = mergePrintSummaryLines((result.freeItems ?? []).filter((i) => soldCategoryBucket(i.category) !== 'Drink'));
+  const freeDrink = mergePrintSummaryLines((result.freeItems ?? []).filter((i) => soldCategoryBucket(i.category) === 'Drink'));
+  const foodQty = Number(result.foodQty ?? food.reduce((s, r) => s + r.qty, 0));
+  const drinkQty = Number(result.drinkQty ?? drink.reduce((s, r) => s + r.qty, 0));
+  const freeFoodQty = Number(result.freeFoodQty ?? freeFood.reduce((s, r) => s + (r.qty || r.freeQty), 0));
+  const freeDrinkQty = Number(result.freeDrinkQty ?? freeDrink.reduce((s, r) => s + (r.qty || r.freeQty), 0));
+  const freeQty = Number(result.freeQty ?? (freeFoodQty + freeDrinkQty));
+  const setQty = Number(result.setQty ?? sets.reduce((s, r) => s + r.qty, 0));
+  const totalSold = Number.isFinite(Number(result.totalQty))
+    ? Number(result.totalQty)
+    : foodQty + drinkQty;
+
+  return (
+    <div className="glass-card rounded-xl border border-border p-4 print:hidden">
+      <h2 className="text-sm font-semibold text-foreground mb-1">Item summary · {period}</h2>
+      <p className="text-xs text-muted-foreground mb-3">
+        Matches the kitchen printer: SET inners in Food/Drink qty, SET money is not on this ticket.
+      </p>
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        {([
+          ['FOOD', food] as const,
+          ['DRINK', drink] as const,
+          ['SET', sets] as const,
+        ]).map(([label, rows]) => (
+          <div key={label}>
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground mb-2">{label}</p>
+            {rows.length === 0 ? (
+              <p className="text-xs text-muted-foreground">No {label.toLowerCase()} sold.</p>
+            ) : (
+              <ul className="space-y-1 text-sm">
+                {rows.map((row) => (
+                  <React.Fragment key={`${label}-${row.name}`}>
+                    {label !== 'SET' ? (
+                      <li className="flex justify-between gap-3">
+                        <span className="truncate text-foreground">{row.name}</span>
+                        <span className="tabular-nums text-muted-foreground shrink-0">
+                          {row.qty}
+                          {row.freeQty ? <span className="text-emerald-400"> · {row.freeQty} FREE</span> : null}
+                        </span>
+                      </li>
+                    ) : (
+                      <>
+                        {row.qty > 0 ? (
+                          <li className="flex justify-between gap-3">
+                            <span className="truncate text-foreground">{row.name}</span>
+                            <span className="tabular-nums text-muted-foreground shrink-0">{row.qty}</span>
+                          </li>
+                        ) : null}
+                        {row.freeQty > 0 ? (
+                          <li className="flex justify-between gap-3 text-emerald-400">
+                            <span className="truncate">FREE: {row.name}</span>
+                            <span className="tabular-nums shrink-0">{row.freeQty}</span>
+                          </li>
+                        ) : null}
+                      </>
+                    )}
+                  </React.Fragment>
+                ))}
+              </ul>
+            )}
+          </div>
+        ))}
+      </div>
+      {freeFood.length > 0 || freeDrink.length > 0 ? (
+        <div className="mt-4 grid grid-cols-1 md:grid-cols-2 gap-4">
+          {([
+            ['FREE FOOD', freeFood] as const,
+            ['FREE DRINK', freeDrink] as const,
+          ]).map(([label, rows]) => (
+            <div key={label}>
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground mb-2">{label}</p>
+              {rows.length === 0 ? (
+                <p className="text-xs text-muted-foreground">No {label.toLowerCase()}.</p>
+              ) : (
+                <ul className="space-y-1 text-sm">
+                  {rows.map((row) => (
+                    <li key={`${label}-${row.name}`} className="flex justify-between gap-3">
+                      <span className="truncate text-foreground">{row.name}</span>
+                      <span className="tabular-nums text-emerald-400 shrink-0">{row.qty || row.freeQty}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <div className="mt-2 flex justify-between gap-3 text-sm font-medium">
+                <span className="text-foreground">{label === 'FREE FOOD' ? 'Total free food' : 'Total free drink'}</span>
+                <span className="tabular-nums text-emerald-400">
+                  {label === 'FREE FOOD' ? freeFoodQty : freeDrinkQty}
+                </span>
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : null}
+      <div className="mt-4 pt-3 border-t border-border/60 text-sm space-y-1">
+        <div className="flex justify-between gap-3">
+          <span className="text-muted-foreground">Food</span>
+          <span className="tabular-nums text-foreground">{foodQty}</span>
+        </div>
+        <div className="flex justify-between gap-3">
+          <span className="text-muted-foreground">Drink</span>
+          <span className="tabular-nums text-foreground">{drinkQty}</span>
+        </div>
+        <div className="flex justify-between gap-3">
+          <span className="text-muted-foreground">Free food</span>
+          <span className="tabular-nums text-foreground">{freeFoodQty}</span>
+        </div>
+        <div className="flex justify-between gap-3">
+          <span className="text-muted-foreground">Free drink</span>
+          <span className="tabular-nums text-foreground">{freeDrinkQty}</span>
+        </div>
+        <div className="flex justify-between gap-3">
+          <span className="text-muted-foreground">Free items</span>
+          <span className="tabular-nums text-foreground">{freeQty}</span>
+        </div>
+        <div className="flex justify-between gap-3 font-medium">
+          <span className="text-foreground">Total sold</span>
+          <span className="tabular-nums text-foreground">{totalSold}</span>
+        </div>
+        {sets.length > 0 || setQty > 0 ? (
+          <div className="flex justify-between gap-3">
+            <span className="text-muted-foreground">SET total</span>
+            <span className="tabular-nums text-foreground">{setQty}</span>
+          </div>
+        ) : null}
+      </div>
+      <p className="text-[10px] text-muted-foreground mt-2">
+        SET insides are counted in Food and Drink. Total sold is Food + Drink, not SET.
+      </p>
+    </div>
+  );
 }
 
 async function mapPool<T, R>(items: T[], limit: number, run: (item: T) => Promise<R>): Promise<R[]> {
@@ -218,6 +414,10 @@ function mergeTenders(
 export default function ReportsPage() {
   const role = useAuthRole();
   const showAudit = canViewAudit(role);
+  const canPrintReports = hasAccess(role, 'reports.print');
+  const canReopen = hasAccess(role, 'pos.reopen');
+  const canUpdatePaid = hasAccess(role, 'pos.update_paid');
+  const canReprint = hasAccess(role, 'pos.reprint');
   const [lockOpen, setLockOpen] = useState(false);
   const [locked, setLocked] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -258,7 +458,12 @@ export default function ReportsPage() {
     try {
       await ensureStaffNameCache();
       if (!current()) return;
-      const params = { range: 'custom' as const, from: dateFrom, to: dateTo };
+      const params = {
+        range: 'custom' as const,
+        from: dateFrom,
+        to: dateTo,
+        ...(printZoneId ? { zoneId: printZoneId } : {}),
+      };
       const [analytics, breakdown] = await Promise.all([
         analyticsApi.summary(params),
         analyticsApi.paymentBreakdown(params).catch(() => [] as PaymentBreakdown[]),
@@ -332,6 +537,7 @@ export default function ReportsPage() {
         analyticsApi.checkDetails(params).catch(() => null),
       ]);
       if (!current()) return;
+      if (zoneList.length) setZones(zoneList);
       if (categories.length || menuItems.length) {
         setMenuLookup(buildMenuCategoryLookup(categories, menuItems));
       }
@@ -427,38 +633,44 @@ export default function ReportsPage() {
         setLoadingDetails(false);
       }
     }
-  }, [dateFrom, dateTo]);
+  }, [dateFrom, dateTo, printZoneId]);
 
   useEffect(() => {
     void loadReport();
   }, [loadReport]);
 
-  useEffect(() => {
-    let cancelled = false;
-    configApi.get()
-      .then((config) => {
-        if (cancelled) return;
-        setReportPrinter({
-          name: config.reportPrinterName ?? '',
-          ip: config.reportPrinterIp ?? '',
-          port: String(config.reportPrinterPort ?? 9100),
-        });
-        if (config.timezone) {
-          setVenueTimezone(config.timezone);
-        }
-        const sc = Number(config.serviceCharge);
-        const vat = Number(config.vatRate);
-        setVenueRates({
-          serviceChargePercent: Number.isFinite(sc) ? sc : DEFAULT_REPORT_RATES.serviceChargePercent,
-          vatPercent: Number.isFinite(vat) ? vat : DEFAULT_REPORT_RATES.vatPercent,
-        });
-      })
-      .catch(() => { /* print stays blocked until a printer IP is saved */ });
-    zonesApi.list()
-      .then((list) => { if (!cancelled) setZones(list); })
-      .catch(() => { if (!cancelled) setZones([]); });
-    return () => { cancelled = true; };
+  const loadPrinterSettings = useCallback(async () => {
+    try {
+      const [config, zoneList] = await Promise.all([
+        configApi.get(),
+        zonesApi.list(),
+      ]);
+      setReportPrinter({
+        name: config.reportPrinterName ?? '',
+        ip: config.reportPrinterIp ?? '',
+        port: String(config.reportPrinterPort ?? 9100),
+      });
+      setZones(zoneList);
+      if (config.timezone) {
+        setVenueTimezone(config.timezone);
+      }
+      const sc = Number(config.serviceCharge);
+      const vat = Number(config.vatRate);
+      setVenueRates({
+        serviceChargePercent: Number.isFinite(sc) ? sc : DEFAULT_REPORT_RATES.serviceChargePercent,
+        vatPercent: Number.isFinite(vat) ? vat : DEFAULT_REPORT_RATES.vatPercent,
+      });
+    } catch {
+      /* print stays blocked until a printer IP is saved */
+    }
   }, []);
+
+  useEffect(() => {
+    void loadPrinterSettings();
+    const onFocus = () => { void loadPrinterSettings(); };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [loadPrinterSettings]);
 
   const cashiers = useMemo(
     () => ['All', ...Array.from(new Set([...staffRows.map((r) => r.name), ...orderRows.map((r) => r.staff)]))],
@@ -483,12 +695,19 @@ export default function ReportsPage() {
 
   const filteredOrderDetails = useMemo(() => {
     const staffByPayment = new Map(orderRows.map((o) => [o.paymentId, o.staff]));
+    const selectedZone = zones.find((zone) => zone.id === printZoneId);
     return orderDetails.filter((d) => {
+      if (printZoneId) {
+        const zoneId = d.zoneId?.trim() || '';
+        const zoneLabel = d.zoneLabel?.trim() || '';
+        if (zoneId && zoneId !== printZoneId) return false;
+        if (!zoneId && selectedZone && zoneLabel && zoneLabel !== selectedZone.label) return false;
+      }
       if (cashierFilter === 'All') return true;
       const staff = staffByPayment.get(d.paymentId) ?? d.staffName ?? '';
       return staff === cashierFilter;
     });
-  }, [orderDetails, orderRows, cashierFilter]);
+  }, [orderDetails, orderRows, cashierFilter, printZoneId, zones]);
 
   const handleSort = (key: SortKey) => {
     if (sortKey === key) setSortAsc(v => !v);
@@ -517,42 +736,50 @@ export default function ReportsPage() {
 
   const handlePrint = () => window.print();
 
+  const selectedPrintZone = zones.find((zone) => zone.id === printZoneId);
+  const activeReportPrinter = printZoneId
+    ? zoneLongReportPrinter(selectedPrintZone)
+    : reportPrinter;
+
   const handlePrintLongReport = async () => {
     if (printingLong) return;
-    const printerIp = reportPrinter.ip.trim();
-    if (!printerIp) {
+    const printerIp = activeReportPrinter.ip.trim();
+    if (!printerIp && !printZoneId) {
       toast.error('Add the long report printer IP in Admin Config first.');
       return;
     }
-    const port = Number(reportPrinter.port) || 9100;
     setPrintingLong(true);
     try {
       if (reportRangeIncludesBusinessToday(dateFrom, dateTo)) {
         let tables: TableData[];
         try {
-          tables = await tablesApi.list();
+          tables = await tablesApi.list(printZoneId || undefined);
         } catch {
           toast.error("Could not check open tables, so today's long report was not printed.");
           return;
         }
-        const openLabels = openTableLabels(tables);
+        const scoped = printZoneId
+          ? tables.filter((table) => table.zone === printZoneId || table.zone === selectedPrintZone?.label)
+          : tables;
+        const openLabels = openTableLabels(scoped);
         if (openLabels.length > 0) {
-          toast.error(openTablesMessage(openLabels));
+          toast.error(openTablesMessage(openLabels, selectedPrintZone?.label));
           return;
         }
       }
       const result = await analyticsApi.printLongReport({
-        printerName: reportPrinter.name.trim() || undefined,
-        printerIp,
-        printerPort: port,
+        ...printRequestPrinter(activeReportPrinter),
         range: 'custom',
         from: dateFrom,
         to: dateTo,
         timezone: venueTimezone,
-        zoneId: printZoneId || undefined,
+        ...(printZoneId ? { zoneId: printZoneId } : {}),
       });
       if (result.printed) {
-        toast.success(result.message || 'Long report sent to printer');
+        const sentTo = result.printerIp
+          ? ` · ${result.printerIp}${result.printerPort ? `:${result.printerPort}` : ''}`
+          : '';
+        toast.success((result.message || 'Long report sent to printer') + sentTo);
       } else {
         toast.error(result.message || 'The long report did not print');
       }
@@ -565,23 +792,20 @@ export default function ReportsPage() {
 
   const handlePrintItemSummary = async () => {
     if (printingItems) return;
-    const printerIp = reportPrinter.ip.trim();
-    if (!printerIp) {
+    const printerIp = activeReportPrinter.ip.trim();
+    if (!printerIp && !printZoneId) {
       toast.error('Add the long report printer IP in Admin Config first.');
       return;
     }
-    const port = Number(reportPrinter.port) || 9100;
     setPrintingItems(true);
     try {
       const result = await analyticsApi.printItemSummary({
-        printerName: reportPrinter.name.trim() || undefined,
-        printerIp,
-        printerPort: port,
+        ...printRequestPrinter(activeReportPrinter),
         range: 'custom',
         from: dateFrom,
         to: dateTo,
         timezone: venueTimezone,
-        zoneId: printZoneId || undefined,
+        ...(printZoneId ? { zoneId: printZoneId } : {}),
       });
       if (result.printed) {
         setLastItemSummary(result);
@@ -595,10 +819,14 @@ export default function ReportsPage() {
             : dateFrom === dateTo
               ? dateFrom
               : `${dateFrom} – ${dateTo}`;
+        const setQty = Number(result.setQty ?? (result.sets ?? []).reduce((s, row) => s + (Number(row.qty) || 0), 0));
+        const sentTo = result.printerIp
+          ? ` · ${result.printerIp}${result.printerPort ? `:${result.printerPort}` : ''}`
+          : '';
         toast.success(
           Number.isFinite(qty)
-            ? `Item summary printed · ${qty} sold${Number.isFinite(free) && free > 0 ? ` · ${free} FREE` : ''} · ${period}`
-            : `Item summary printed · ${period}`,
+            ? `Item summary printed · ${qty} sold${Number.isFinite(setQty) && setQty > 0 ? ` · ${setQty} SET` : ''}${Number.isFinite(free) && free > 0 ? ` · ${free} FREE` : ''} · ${period}${sentTo}`
+            : `Item summary printed · ${period}${sentTo}`,
         );
       } else {
         toast.error(result.message || 'The item summary did not print');
@@ -638,20 +866,23 @@ export default function ReportsPage() {
               ) : null}
             </p>
             <p className="text-xs text-muted-foreground mt-1">
-              {reportPrinter.ip
-                ? `Long report prints to ${reportPrinter.name ? `${reportPrinter.name} · ` : ''}${reportPrinter.ip}:${reportPrinter.port || 9100}`
-                : 'Long report printer is not set. Add the printer IP in Admin Config.'}
+              {activeReportPrinter.ip
+                ? `Long report prints to ${activeReportPrinter.name ? `${activeReportPrinter.name} · ` : ''}${activeReportPrinter.ip}:${activeReportPrinter.port || 9100}${selectedPrintZone ? ` · ${selectedPrintZone.label}` : ''}`
+                : printZoneId
+                  ? 'This zone will use its own report printer, then its receipt printer.'
+                  : 'Long report printer is not set. Add the printer IP in Admin Config.'}
             </p>
           </div>
           <div className="flex flex-wrap items-center justify-end gap-2">
             <button
-              onClick={() => void loadReport()}
+              onClick={() => { void loadPrinterSettings(); void loadReport(); }}
               disabled={loading}
               className="flex items-center gap-2 px-3 py-2 rounded-lg bg-muted/60 border border-border text-xs font-medium text-muted-foreground hover:text-foreground transition-all disabled:opacity-50"
             >
               <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
               Refresh
             </button>
+            {canPrintReports ? (
             <button
               onClick={handlePrint}
               className="flex items-center gap-2 px-3 py-2 rounded-lg bg-muted/60 border border-border text-xs font-medium text-muted-foreground hover:text-foreground hover:border-primary/40 transition-all"
@@ -659,15 +890,20 @@ export default function ReportsPage() {
               <Printer size={14} />
               Print
             </button>
+            ) : null}
+            {canPrintReports ? (
+            <>
             <button
               onClick={() => void handlePrintLongReport()}
               disabled={printingLong}
               title={
-                reportPrinter.ip
+                activeReportPrinter.ip
                   ? reportRangeIncludesBusinessToday(dateFrom, dateTo)
-                    ? `Sends the long tape to ${reportPrinter.ip}:${reportPrinter.port || 9100}. Close every table first when printing today.`
-                    : `Sends the long tape to ${reportPrinter.ip}:${reportPrinter.port || 9100}. Open tables today do not block this date.`
-                  : 'Set the printer IP in Admin Config'
+                    ? `Sends the long tape to ${activeReportPrinter.ip}:${activeReportPrinter.port || 9100}. Close every table first when printing today.`
+                    : `Sends the long tape to ${activeReportPrinter.ip}:${activeReportPrinter.port || 9100}. Open tables today do not block this date.`
+                  : printZoneId
+                    ? 'Prints this zone on its own long-report printer'
+                    : 'Set the printer IP in Admin Config'
               }
               className="flex items-center gap-2 px-3 py-2 rounded-lg bg-indigo-500/15 border border-indigo-500/30 text-indigo-300 hover:bg-indigo-500/25 text-xs font-semibold transition-all disabled:opacity-50"
             >
@@ -678,15 +914,19 @@ export default function ReportsPage() {
               onClick={() => void handlePrintItemSummary()}
               disabled={printingItems}
               title={
-                reportPrinter.ip
-                  ? `Item quantities for ${dateFrom === dateTo ? dateFrom : `${dateFrom} – ${dateTo}`} to ${reportPrinter.ip}:${reportPrinter.port || 9100}`
-                  : 'Set the printer IP in Admin Config'
+                activeReportPrinter.ip
+                  ? `Item quantities for ${dateFrom === dateTo ? dateFrom : `${dateFrom} – ${dateTo}`} to ${activeReportPrinter.ip}:${activeReportPrinter.port || 9100}`
+                  : printZoneId
+                    ? 'Prints this zone on its own long-report printer'
+                    : 'Set the printer IP in Admin Config'
               }
               className="flex items-center gap-2 px-3 py-2 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-300 hover:bg-amber-500/25 text-xs font-semibold transition-all disabled:opacity-50"
             >
               <ClipboardList size={14} />
               {printingItems ? 'Printing…' : 'Summary item sold'}
             </button>
+            </>
+            ) : null}
             <button
               onClick={handleExcel}
               disabled={loading || loadingDetails}
@@ -703,10 +943,13 @@ export default function ReportsPage() {
           <div className="flex flex-wrap items-end gap-3">
             <DateRangePicker value={dateRange} onChange={setDateRange} />
             <div className="flex flex-col gap-1">
-              <label className="text-xs text-muted-foreground font-medium">Long report zone</label>
+              <label className="text-xs text-muted-foreground font-medium">Zone</label>
               <select
                 value={printZoneId}
-                onChange={e => setPrintZoneId(e.target.value)}
+                onChange={e => {
+                  setPrintZoneId(e.target.value);
+                  setLastItemSummary(null);
+                }}
                 className="field-input w-auto min-w-[9rem]"
               >
                 <option value="">All zones</option>
@@ -734,45 +977,8 @@ export default function ReportsPage() {
           </div>
         )}
 
-        {lastItemSummary?.items?.length ? (
-          <div className="glass-card rounded-xl border border-border p-4 print:hidden">
-            <h2 className="text-sm font-semibold text-foreground mb-1">
-              Item summary
-              {lastItemSummary.from && lastItemSummary.to
-                ? ` · ${lastItemSummary.from === lastItemSummary.to ? lastItemSummary.from : `${lastItemSummary.from} – ${lastItemSummary.to}`}`
-                : lastItemSummary.businessDate
-                  ? ` · ${lastItemSummary.businessDate}`
-                  : ` · ${dateFrom === dateTo ? dateFrom : `${dateFrom} – ${dateTo}`}`}
-            </h2>
-            <p className="text-xs text-muted-foreground mb-3">
-              Food {lastItemSummary.foodQty ?? '—'} · Drink {lastItemSummary.drinkQty ?? '—'} · Free items {lastItemSummary.freeQty ?? 0} · Total {lastItemSummary.totalQty ?? '—'}
-            </p>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {(['Food', 'Drink'] as const).map((bucket) => {
-                const rows = (lastItemSummary.items ?? []).filter((i) => soldCategoryBucket(i.category) === bucket);
-                return (
-                  <div key={bucket}>
-                    <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground mb-2">{bucket}</p>
-                    {rows.length === 0 ? (
-                      <p className="text-xs text-muted-foreground">No {bucket.toLowerCase()} sold.</p>
-                    ) : (
-                      <ul className="space-y-1 text-sm">
-                        {rows.map((row) => (
-                          <li key={`${bucket}-${row.name}`} className="flex justify-between gap-3">
-                            <span className="truncate text-foreground">{row.name}</span>
-                            <span className="tabular-nums text-muted-foreground shrink-0">
-                              {row.qty}
-                              {row.freeQty ? <span className="text-emerald-400"> · {row.freeQty} FREE</span> : null}
-                            </span>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </div>
+        {lastItemSummary && (lastItemSummary.items?.length || lastItemSummary.sets?.length || lastItemSummary.freeItems?.length) ? (
+          <ItemSummaryPrintPreview result={lastItemSummary} fallbackFrom={dateFrom} fallbackTo={dateTo} />
         ) : null}
 
         <SkyBarShopReport
@@ -789,7 +995,8 @@ export default function ReportsPage() {
             const row = orderRows.find((o) => o.paymentId === paymentId);
             if (row) setDetailRow(row);
           }}
-          onReopenOrder={(row) => setUpdateRow(row)}
+          onReopenOrder={canReopen || canUpdatePaid ? (row) => setUpdateRow(row) : undefined}
+          canReprint={canReprint}
         />
 
         {/* Staff performance (screen only) */}

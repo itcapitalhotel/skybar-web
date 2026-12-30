@@ -1,4 +1,5 @@
 import type { ApiMenuItem, MenuItem, ZoneData } from './types';
+import { parseMenuCourse } from '@/lib/menuCourse';
 import { parseZoneLayout, type ZoneMeta } from '@/app/components/floorData';
 
 /** Menu ids are numbers stored as text ("1", "2", "10"). Compare the number so 2 stays before 10. */
@@ -38,6 +39,12 @@ export function mapMenuItem(item: ApiMenuItem): MenuItem {
     image: item.image,
     sizes: item.sizes,
     available: item.available ?? true,
+    isSet: item.isSet === true || (item.setGroups?.length ?? 0) > 0,
+    setGroups: item.setGroups ?? [],
+    pickOneGroup: item.isSet === true || (item.setGroups?.length ?? 0) > 0
+      ? item.pickOneGroup !== false
+      : null,
+    course: parseMenuCourse(item.course),
   };
 }
 
@@ -86,6 +93,20 @@ export function normalizeZone(raw: unknown): ZoneData | null {
     canvasWidth: Number(z.canvasWidth ?? z.canvas_width ?? 1200) || 1200,
     canvasHeight: Number(z.canvasHeight ?? z.canvas_height ?? 800) || 800,
     layout: parseZoneLayout(z.layout ?? z.layoutJson ?? z.layout_json),
+    reportPrinter: parseZoneReportPrinter(z.reportPrinter ?? z.report_printer),
+  };
+}
+
+function parseZoneReportPrinter(raw: unknown): ZoneData['reportPrinter'] {
+  const row = asRecord(raw);
+  if (!row) return null;
+  const printerIp = String(row.printerIp ?? row.printer_ip ?? row.ip ?? '').trim();
+  if (!printerIp) return null;
+  const port = Number(row.printerPort ?? row.printer_port ?? row.port ?? 9100);
+  return {
+    name: row.name != null ? String(row.name) : null,
+    printerIp,
+    printerPort: Number.isFinite(port) && port > 0 ? port : 9100,
   };
 }
 

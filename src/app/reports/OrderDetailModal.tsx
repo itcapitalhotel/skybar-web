@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   X, Eye, Clock, Users, MapPin, CreditCard, SplitSquareHorizontal, Merge, ArrowLeftRight,
   Loader2, AlertCircle, Receipt, Info,
@@ -9,8 +9,10 @@ import { analyticsApi, configApi, ordersApi, paymentsApi } from '@/lib/api/clien
 import { visibleTableLabel } from '@/lib/tableName';
 import { entDisplayLabel, isEntMethod } from '@/lib/entPayment';
 import { mergeOrderDetailLayers, normalizeOrderDetailResponse } from '@/lib/api/paymentDetailMapper';
-import { checkPaymentLabel, collectedTenders, compactMethodName } from '@/app/reports/reportDocumentHelpers';
-import { billedLineTotal, isFreeLine } from '@/lib/orderFree';
+import { aggregateSalesFromLineItems, checkPaymentLabel, collectedTenders, compactMethodName } from '@/app/reports/reportDocumentHelpers';
+import { billedLineTotal, lineFreeQty } from '@/lib/orderFree';
+import { formatSetContents, setItemsSignature } from '@/lib/menuSet';
+import type { OrderSetItem } from '@/lib/api/types';
 import { useAuthRole } from '@/hooks/useAuthUser';
 import { canViewAudit } from '@/lib/navRoles';
 import AuditHistoryPanel from '@/app/audit/AuditHistoryPanel';
@@ -20,8 +22,82 @@ import type {
   OrderMergeRecord,
   OrderDetailsPayment,
   OrderSplitSession,
+  OrderItem,
   OrderTransferRecord,
 } from '@/lib/api/types';
+function cleanItemName(name?: string | null): string {
+  return String(name ?? '').replace(/\s*[·•]\s*FREE\s*$/i, '').trim();
+}
+
+function mergeSameDetailItems(items: OrderItem[]) {
+  const map = new Map<string, {
+    key: string;
+    qty: number;
+    freeQty: number;
+    name: string;
+    khmerName?: string | null;
+    size?: string;
+    notes?: string;
+    unitPrice: number;
+    amount: number;
+    status: string;
+    whollyFree: boolean;
+    voidReason?: string;
+    voidedByStaffName?: string;
+    voidedAt?: string;
+    setItems: OrderSetItem[] | null;
+  }>();
+
+  for (const it of items) {
+    const name = cleanItemName(it.name) || 'Item';
+    const size = String(it.size ?? '').trim();
+    const menuItemId = String(it.menuItemId ?? '').trim();
+    const unitPrice = Number(it.unitPrice ?? 0);
+    const note = String(it.notes ?? '').trim();
+    const voided = it.status === 'Voided';
+    const setSig = setItemsSignature(it.setItems);
+    const key = voided
+      ? `void:${it.id}`
+      : menuItemId
+        ? `mid:${menuItemId}|${size.toLowerCase()}|${unitPrice.toFixed(2)}|${note.toLowerCase()}|${setSig}`
+        : `lbl:${name.toLowerCase()}|${size.toLowerCase()}|${unitPrice.toFixed(2)}|${note.toLowerCase()}|${setSig}`;
+    const qty = Number(it.qty) || 0;
+    const freeQty = lineFreeQty(it);
+    const amount = billedLineTotal(it);
+    const prev = map.get(key);
+    if (prev) {
+      prev.qty += qty;
+      prev.freeQty += freeQty;
+      prev.amount += amount;
+      if (!prev.khmerName?.trim() && it.khmerName?.trim()) prev.khmerName = it.khmerName;
+      if (it.status && it.status !== prev.status) prev.status = it.status;
+    } else {
+      map.set(key, {
+        key,
+        qty,
+        freeQty,
+        name,
+        khmerName: it.khmerName,
+        size: size || undefined,
+        notes: note || undefined,
+        unitPrice,
+        amount,
+        status: it.status || '—',
+        whollyFree: false,
+        voidReason: it.voidReason,
+        voidedByStaffName: it.voidedByStaffName,
+        voidedAt: it.voidedAt,
+        setItems: it.setItems?.length ? it.setItems : null,
+      });
+    }
+  }
+
+  return Array.from(map.values()).map((row) => ({
+    ...row,
+    whollyFree: row.freeQty > 0 && row.freeQty >= row.qty,
+  }));
+}
+
 function personName(value?: string | null): string {
   const name = value?.trim();
   return name || '—';
@@ -202,6 +278,8 @@ export default function OrderDetailModal({
   }, [paymentId, orderIdHint, tableLabel, listSnapshot]);
 
   const items = txn?.items ?? [];
+  const detailLines = useMemo(() => mergeSameDetailItems(items), [items]);
+  const soldMix = useMemo(() => aggregateSalesFromLineItems(items, undefined), [items]);
   const displayTotal = txn?.total ?? txn?.amount ?? 0;
   const tenderSlices = txn ? collectedTenders(txn) : [];
   const depositSlice = tenderSlices.find((slice) => slice.deposit);
@@ -352,6 +430,9 @@ export default function OrderDetailModal({
                   <Line label="Subtotal" value={txn.subtotal} />
                   {(txn.foodSubtotal ?? 0) > 0 && <Line label="Food" value={txn.foodSubtotal} />}
                   {(txn.drinkSubtotal ?? 0) > 0 && <Line label="Drink" value={txn.drinkSubtotal} />}
+                  {(soldMix.set > 0 || soldMix.setQty > 0) && (
+                    <Line label={`SET (${Math.round(soldMix.setQty)})`} value={soldMix.set} />
+                  )}
                   <Line label="Service charge" value={txn.serviceCharge} />
                   <Line label="VAT" value={txn.vat} />
                   {(txn.discountTotal ?? 0) > 0 && <Line label="Discount total" value={-(txn.discountTotal ?? 0)} />}
@@ -487,16 +568,17 @@ export default function OrderDetailModal({
                 </section>
               )}
 
-              {items.length > 0 ? (
+              {detailLines.length > 0 ? (
                 <section>
                   <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground mb-2">
-                    Line items ({items.length})
+                    Line items ({detailLines.length})
                   </p>
                   <div className="rounded-xl border border-border overflow-x-auto">
                     <table className="w-full min-w-[42rem] text-sm">
                       <thead className="bg-muted/30 text-left text-[11px] uppercase tracking-wider text-muted-foreground">
                         <tr>
                           <th className="px-3 py-2 font-semibold">Qty</th>
+                          <th className="px-3 py-2 font-semibold">Free qty</th>
                           <th className="px-3 py-2 font-semibold">Item</th>
                           <th className="px-3 py-2 font-semibold">Size</th>
                           <th className="px-3 py-2 font-semibold">Note</th>
@@ -506,18 +588,37 @@ export default function OrderDetailModal({
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-border/50">
-                        {items.map((it) => (
-                          <tr key={it.id}>
+                        {detailLines.map((it) => (
+                          <tr key={it.key}>
                             <td className="px-3 py-2 tabular-nums align-top">{it.qty}</td>
+                            <td className="px-3 py-2 tabular-nums align-top">
+                              {it.freeQty ? (
+                                <span className="font-semibold text-emerald-500">{it.freeQty}</span>
+                              ) : '—'}
+                            </td>
                             <td className="px-3 py-2 align-top">
                               <p className="font-medium text-foreground">
+                                {it.setItems?.length ? (
+                                  <span className="mr-1.5 inline-flex align-middle text-[9px] font-semibold uppercase tracking-wide px-1.5 py-0.5 rounded border border-pink-500/30 bg-pink-500/10 text-pink-500">
+                                    SET
+                                  </span>
+                                ) : null}
                                 {it.name}
-                                {isFreeLine(it) ? (
+                                {it.whollyFree ? (
                                   <span className="ml-2 text-[10px] font-semibold uppercase tracking-wide text-emerald-500">FREE</span>
                                 ) : null}
                               </p>
                               {it.khmerName?.trim() ? (
                                 <p className="text-sm text-primary">{it.khmerName}</p>
+                              ) : null}
+                              {it.setItems?.length ? (
+                                <ul className="mt-1.5 pl-3 border-l border-border/70 space-y-0.5">
+                                  {formatSetContents(it.setItems, it.qty).map((line, i) => (
+                                    <li key={`${line}-${i}`} className="text-[11px] text-muted-foreground leading-snug">
+                                      {line}
+                                    </li>
+                                  ))}
+                                </ul>
                               ) : null}
                               {(it.voidReason || it.voidedByStaffName || it.voidedAt) ? (
                                 <p className="text-xs text-rose-400">
@@ -530,7 +631,7 @@ export default function OrderDetailModal({
                             <td className="px-3 py-2 align-top break-words">{it.notes?.trim() || '—'}</td>
                             <td className="px-3 py-2 text-right tabular-nums align-top">${Number(it.unitPrice).toFixed(2)}</td>
                             <td className="px-3 py-2 text-right font-semibold tabular-nums align-top">
-                              ${billedLineTotal(it).toFixed(2)}
+                              ${it.amount.toFixed(2)}
                             </td>
                             <td className="px-3 py-2 align-top">{it.status || '—'}</td>
                           </tr>

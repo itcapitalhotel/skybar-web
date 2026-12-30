@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 import { canAccessRoute, isUserRole } from '@/lib/navRoles';
+import { DEFAULT_ACCESS_ASSIGNMENTS, normalizeAssignments } from '@/lib/accessRules';
+import type { UserRole } from '@/lib/api/types';
 import { SESSION_COOKIE, readJwtExp, readJwtPayload, safeInternalPath } from '@/lib/sessionCookie';
 
 /**
@@ -57,6 +59,32 @@ function loginRedirect(request: NextRequest): NextResponse {
   url.pathname = '/login';
   url.search = '';
   return clearSession(withSecurityHeaders(NextResponse.redirect(url)));
+}
+
+let accessCache: { at: number; assignments: Record<UserRole, string[]> } | null = null;
+
+async function accessAssignmentsFromApi(token: string): Promise<Record<UserRole, string[]>> {
+  if (accessCache && Date.now() - accessCache.at < 12_000) return accessCache.assignments;
+  try {
+    const res = await fetch(`${apiOrigin()}/api/access-rules`, {
+      headers: { Accept: 'application/json', Authorization: `Bearer ${token}` },
+      cache: 'no-store',
+      signal: AbortSignal.timeout(2000),
+    });
+    if (!res.ok) return DEFAULT_ACCESS_ASSIGNMENTS;
+    const body = await res.json() as {
+      assignments?: Partial<Record<UserRole, string[]>>;
+      rules?: { id?: string }[];
+    };
+    const ruleIds = Array.isArray(body.rules)
+      ? body.rules.map((r) => (typeof r?.id === 'string' ? r.id.trim() : '')).filter(Boolean)
+      : [];
+    const assignments = normalizeAssignments(body.assignments, ruleIds.length ? ruleIds : undefined);
+    accessCache = { at: Date.now(), assignments };
+    return assignments;
+  } catch {
+    return accessCache?.assignments ?? DEFAULT_ACCESS_ASSIGNMENTS;
+  }
 }
 
 async function roleFromApi(token: string): Promise<string | null | 'down'> {
@@ -125,11 +153,14 @@ export async function middleware(request: NextRequest) {
     role = typeof fromJwt === 'string' ? fromJwt : null;
   }
   if (role === null) return loginRedirect(request);
-  if (role !== 'down' && isUserRole(role) && !canAccessRoute(pathname, role)) {
-    const url = request.nextUrl.clone();
-    url.pathname = safeInternalPath(role === 'Finance' ? '/reports' : '/');
-    url.search = '';
-    return withSecurityHeaders(NextResponse.redirect(url));
+  if (role !== 'down' && isUserRole(role)) {
+    const assignments = await accessAssignmentsFromApi(token);
+    if (!canAccessRoute(pathname, role, assignments)) {
+      const url = request.nextUrl.clone();
+      url.pathname = safeInternalPath(role === 'Finance' ? '/reports' : '/');
+      url.search = '';
+      return withSecurityHeaders(NextResponse.redirect(url));
+    }
   }
 
   return withSecurityHeaders(NextResponse.next());

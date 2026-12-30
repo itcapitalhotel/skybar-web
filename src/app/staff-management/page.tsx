@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import { staffApi, usersApi } from '@/lib/api/client';
 import { useAuthRole } from '@/hooks/useAuthUser';
+import { hasAccess } from '@/lib/accessRules';
 import type { StaffUser, UserRole, CreateUserRequest, UpdateUserRequest } from '@/lib/api/types';
 
 const ROLE_CONFIG: Record<UserRole, { color: string; bg: string; border: string; icon: string; label: string }> = {
@@ -61,7 +62,10 @@ function formatLastActive(value?: string) {
 }
 
 export default function StaffManagementPage() {
-  const canDelete = useAuthRole() === 'Admin';
+  const staffRole = useAuthRole();
+  const canDelete = hasAccess(staffRole, 'staff.delete');
+  const canManage = hasAccess(staffRole, 'staff.manage');
+  const canPin = hasAccess(staffRole, 'staff.pin');
   const [staff, setStaff] = useState<StaffUser[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -248,6 +252,7 @@ export default function StaffManagementPage() {
             </div>
           </div>
           <div className="ml-auto">
+            {canManage ? (
             <button
               onClick={openCreate}
               className="flex items-center gap-1.5 md:gap-2 px-3 md:px-4 py-2 rounded-xl text-xs md:text-sm font-semibold transition-all"
@@ -257,6 +262,7 @@ export default function StaffManagementPage() {
               <span className="hidden sm:inline">Add Staff</span>
               <span className="sm:hidden">Add</span>
             </button>
+            ) : null}
           </div>
         </div>
       </div>
@@ -353,6 +359,7 @@ export default function StaffManagementPage() {
 
                   {/* Actions */}
                   <div className="flex items-center gap-2 pt-1 border-t border-border/30">
+                    {canManage ? (
                     <button
                       onClick={() => openEdit(user)}
                       className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-medium transition-all"
@@ -360,12 +367,15 @@ export default function StaffManagementPage() {
                     >
                       <Edit2 size={12} /> Edit
                     </button>
+                    ) : null}
+                    {canPin ? (
                     <button
                       onClick={() => openSetPin(user)}
                       className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-medium transition-all bg-amber-500/10 border border-amber-500/25 text-amber-400 hover:bg-amber-500/20"
                     >
                       <KeyRound size={12} /> {user.hasPin ? 'Reset PIN' : 'Set PIN'}
                     </button>
+                    ) : null}
                     {canDelete && (
                       <button
                         onClick={() => setDeleteConfirm(user.id)}

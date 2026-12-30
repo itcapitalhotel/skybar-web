@@ -1,6 +1,7 @@
 import { depositTenderLabel } from '@/lib/bookingDeposit';
 import { lineTotal } from '@/lib/receiptMoney';
-import { billedLineTotal, isFreeLine, soldCategoryBucket } from '@/lib/orderFree';
+import { billedLineTotal, isFreeLine, lineFreeQty, soldCategoryBucket } from '@/lib/orderFree';
+import { formatSetContents, setItemsSignature } from '@/lib/menuSet';
 import { normalizeCategoryType } from '@/lib/menuCategory';
 import { visibleTableLabel } from '@/lib/tableName';
 import { entDisplayLabel, isEntMethod } from '@/lib/entPayment';
@@ -246,17 +247,23 @@ export function settleCheckFinancials(
 export interface CategoryTypeSalesTotals {
   food: number;
   drink: number;
+  set: number;
   foodQty: number;
   drinkQty: number;
+  setQty: number;
   freeQty: number;
 }
 
 export interface SoldItemRow {
   name: string;
-  category: 'Food' | 'Drink';
+  category: 'Food' | 'Drink' | 'SET';
   qty: number;
   freeQty: number;
   revenue: number;
+  unitPrice?: number;
+  isSet?: boolean;
+  /** Per-SET composition (not multiplied by sold qty). */
+  setContents?: string[];
 }
 
 /** Prefer GET /analytics/summary foodSales / drinkSales / freeQty over mixed line totals. */
@@ -265,11 +272,15 @@ export function applySummaryCategorySales(
   summary?: Pick<AnalyticsSummary, 'foodSales' | 'drinkSales' | 'foodQty' | 'drinkQty' | 'freeQty'> | null,
 ): CategoryTypeSalesTotals {
   if (!summary) return derived;
+  const derivedHasLines = derived.foodQty + derived.drinkQty + derived.setQty > 0;
+  if (derivedHasLines) return derived;
   return {
     food: summary.foodSales ?? derived.food,
     drink: summary.drinkSales ?? derived.drink,
-    foodQty: Math.max(Number(summary.foodQty) || 0, derived.foodQty),
-    drinkQty: Math.max(Number(summary.drinkQty) || 0, derived.drinkQty),
+    set: derived.set,
+    foodQty: Number(summary.foodQty) || derived.foodQty,
+    drinkQty: Number(summary.drinkQty) || derived.drinkQty,
+    setQty: derived.setQty,
     freeQty: Math.max(Number(summary.freeQty) || 0, derived.freeQty),
   };
 }
@@ -281,6 +292,8 @@ export interface MenuCategoryLookup {
   menuItemIdToType: Record<string, MenuCategoryType>;
   /** normalized item name → food | drink */
   menuNameToType: Record<string, MenuCategoryType>;
+  menuItemIsSet: Record<string, true>;
+  menuNameIsSet: Record<string, true>;
 }
 
 export function normalizeReportItemName(name: string): string {
@@ -298,6 +311,8 @@ export function buildMenuCategoryLookup(
   const menuItemCategoryId: Record<string, string> = {};
   const menuItemIdToType: Record<string, MenuCategoryType> = {};
   const menuNameToType: Record<string, MenuCategoryType> = {};
+  const menuItemIsSet: Record<string, true> = {};
+  const menuNameIsSet: Record<string, true> = {};
 
   for (const m of menuItems) {
     menuItemCategoryId[m.id] = m.categoryId;
@@ -309,9 +324,21 @@ export function buildMenuCategoryLookup(
       menuItemIdToType[m.id] = type;
       menuNameToType[normalizeReportItemName(m.name)] = type;
     }
+    if (m.isSet || (m.setGroups?.length ?? 0) > 0) {
+      menuItemIsSet[m.id] = true;
+      const key = normalizeReportItemName(m.name);
+      if (key) menuNameIsSet[key] = true;
+    }
   }
 
-  return { categoryTypeById, menuItemCategoryId, menuItemIdToType, menuNameToType };
+  return {
+    categoryTypeById,
+    menuItemCategoryId,
+    menuItemIdToType,
+    menuNameToType,
+    menuItemIsSet,
+    menuNameIsSet,
+  };
 }
 
 export interface ReportLineItemLike {
@@ -324,7 +351,23 @@ export interface ReportLineItemLike {
   categoryId?: string;
   categoryType?: MenuCategoryType;
   free?: boolean;
+  freeQty?: number;
   discountPercent?: number;
+  setItems?: OrderItem['setItems'];
+  isSet?: boolean;
+}
+
+export function isReportSetLine(
+  item: ReportLineItemLike,
+  lookup?: MenuCategoryLookup,
+): boolean {
+  if (item.setItems?.length) return true;
+  if (item.isSet === true) return true;
+  const raw = item as unknown as Record<string, unknown>;
+  if (raw.isSet === true || raw.is_set === true) return true;
+  const menuItemId = String(item.menuItemId ?? raw.menuItemId ?? raw.menu_item_id ?? '').trim();
+  if (menuItemId && lookup?.menuItemIsSet[menuItemId]) return true;
+  return Boolean(lookup?.menuNameIsSet[normalizeReportItemName(item.name)]);
 }
 
 function resolveLineCategoryType(
@@ -351,11 +394,84 @@ function resolveLineCategoryType(
   return lookup.menuNameToType[normalizeReportItemName(item.name)];
 }
 
+type SetCountLine = {
+  name: string;
+  qty: number;
+  freeQty: number;
+  billed: number;
+  menuItemId?: string;
+  categoryId?: string;
+  categoryType?: MenuCategoryType;
+};
+
+/** Count inner SET items (food vs drink). The SET itself is not counted. */
+function explodeSetCountLines(
+  item: ReportLineItemLike,
+  lookup: MenuCategoryLookup | undefined,
+): SetCountLine[] {
+  const inners = item.setItems?.filter((row) => String(row.menuItemId || row.name || '').trim()) ?? [];
+  const parentQty = Math.max(0, Number(item.qty) || 0);
+  if (parentQty <= 0) return [];
+
+  if (isReportSetLine(item, lookup)) {
+    if (!inners.length) return [];
+    const parentFree = lineFreeQty(item);
+    return inners.map((row) => {
+      const perSet = Math.max(1, Number(row.qty) || 1);
+      const qty = perSet * parentQty;
+      const name = String(row.name ?? '').replace(/\s*[·•]\s*FREE\s*$/i, '').trim()
+        || String(row.menuItemId ?? '').trim()
+        || 'Item';
+      const line: SetCountLine = {
+        name: row.size?.trim() ? `${name} (${row.size.trim()})` : name,
+        qty,
+        freeQty: perSet * parentFree,
+        billed: 0,
+        menuItemId: row.menuItemId,
+        categoryId: row.categoryId,
+        categoryType: row.categoryType,
+      };
+      if (lookup && !line.categoryType) {
+        line.categoryType = resolveLineCategoryType({
+          name: line.name,
+          qty: line.qty,
+          unitPrice: 0,
+          menuItemId: line.menuItemId,
+          categoryId: line.categoryId,
+          categoryType: line.categoryType,
+        }, lookup);
+      }
+      return line;
+    });
+  }
+
+  if (!inners.length) {
+    const name = String(item.name ?? '').replace(/\s*[·•]\s*FREE\s*$/i, '').trim() || 'Item';
+    const line: SetCountLine = {
+      name,
+      qty: parentQty,
+      freeQty: lineFreeQty(item),
+      billed: billedLineTotal(item),
+      menuItemId: item.menuItemId,
+      categoryId: item.categoryId,
+      categoryType: item.categoryType,
+    };
+    if (lookup && !line.categoryType) {
+      line.categoryType = resolveLineCategoryType(item, lookup);
+    }
+    return [line];
+  }
+
+  return [];
+}
+
 const EMPTY_CATEGORY_SALES: CategoryTypeSalesTotals = {
   food: 0,
   drink: 0,
+  set: 0,
   foodQty: 0,
   drinkQty: 0,
+  setQty: 0,
   freeQty: 0,
 };
 
@@ -368,18 +484,31 @@ export function aggregateSalesFromLineItems(
 
   for (const item of items) {
     if (item.status === 'Voided') continue;
-    const qty = Number(item.qty) || 0;
-    const categoryType = lookup
-      ? resolveLineCategoryType(item, lookup)
-      : normalizeCategoryType(item.categoryType);
-    const free = isFreeLine(item);
-    if (free) totals.freeQty += qty;
-    if (categoryType === 'food') {
-      totals.foodQty += qty;
-      if (!free) totals.food += billedLineTotal(item);
-    } else if (categoryType === 'drink') {
-      totals.drinkQty += qty;
-      if (!free) totals.drink += billedLineTotal(item);
+    const isSet = isReportSetLine(item, lookup);
+    if (isSet) {
+      const qty = Math.max(0, Number(item.qty) || 0);
+      totals.setQty += qty;
+      totals.set += billedLineTotal(item);
+      totals.freeQty += lineFreeQty(item);
+    }
+    for (const line of explodeSetCountLines(item, lookup)) {
+      const qty = Number(line.qty) || 0;
+      const categoryType = line.categoryType
+        ?? (lookup ? resolveLineCategoryType({
+          name: line.name,
+          qty: line.qty,
+          unitPrice: 0,
+          menuItemId: line.menuItemId,
+          categoryId: line.categoryId,
+        }, lookup) : undefined);
+      if (!isSet) totals.freeQty += line.freeQty;
+      if (categoryType === 'food') {
+        totals.foodQty += qty;
+        if (!isSet) totals.food += line.billed;
+      } else if (categoryType === 'drink') {
+        totals.drinkQty += qty;
+        if (!isSet) totals.drink += line.billed;
+      }
     }
   }
 
@@ -396,8 +525,10 @@ function paymentLevelCategorySales(detail: AnalyticsTransactionDetail): Category
   return {
     food: Number.isFinite(food) ? food : 0,
     drink: Number.isFinite(drink) ? drink : 0,
+    set: 0,
     foodQty: Number.isFinite(foodQty) ? foodQty : 0,
     drinkQty: Number.isFinite(drinkQty) ? drinkQty : 0,
+    setQty: 0,
     freeQty: Number.isFinite(freeQty) ? freeQty : 0,
   };
 }
@@ -415,15 +546,17 @@ export function aggregateSalesByCategoryType(
     // Qty is pieces sold — never scale by ENT/tender share (that was turning 12 into 1).
     totals.foodQty += fromLines.foodQty;
     totals.drinkQty += fromLines.drinkQty;
+    totals.setQty += fromLines.setQty;
     totals.freeQty += fromLines.freeQty;
     if (share <= 0) continue;
     const fromPayment = paymentLevelCategorySales(d);
-    if (fromPayment.food > 0 || fromPayment.drink > 0) {
-      totals.food += fromPayment.food * share;
-      totals.drink += fromPayment.drink * share;
-    } else {
+    if (fromLines.food > 0 || fromLines.drink > 0 || fromLines.set > 0) {
       totals.food += fromLines.food * share;
       totals.drink += fromLines.drink * share;
+      totals.set += fromLines.set * share;
+    } else if (fromPayment.food > 0 || fromPayment.drink > 0) {
+      totals.food += fromPayment.food * share;
+      totals.drink += fromPayment.drink * share;
     }
   }
 
@@ -440,27 +573,64 @@ export function aggregateSoldItems(
     const share = reportRevenueShare(d);
     for (const item of orderItems(d)) {
       if (item.status === 'Voided') continue;
-      const bucket = soldCategoryBucket(item.categoryType)
-        ?? (lookup ? soldCategoryBucket(resolveLineCategoryType(item, lookup)) : null)
-        ?? 'Food';
-      const qty = Math.max(0, Number(item.qty) || 0);
-      if (qty <= 0) continue;
-      const freeQty = isFreeLine(item) ? qty : 0;
-      const revenue = share > 0 ? billedLineTotal(item) * share : 0;
-      const key = `${bucket}|${String(item.name ?? '').trim().toLowerCase()}`;
-      const prev = map.get(key);
-      if (prev) {
-        prev.qty += qty;
-        prev.freeQty += freeQty;
-        prev.revenue += revenue;
-      } else {
-        map.set(key, {
-          name: String(item.name ?? 'Item').trim() || 'Item',
-          category: bucket,
-          qty,
-          freeQty,
-          revenue,
-        });
+      const isSet = isReportSetLine(item, lookup);
+      if (isSet) {
+        const qty = Math.max(0, Number(item.qty) || 0);
+        if (qty > 0) {
+          const setName = String(item.name ?? '').replace(/\s*[·•]\s*FREE\s*$/i, '').trim() || 'SET';
+          const unitPrice = Number(item.unitPrice) || 0;
+          const revenue = share > 0 ? billedLineTotal(item) * share : 0;
+          const key = `SET|${setName.toLowerCase()}|${unitPrice.toFixed(2)}`;
+          const prev = map.get(key);
+          if (prev) {
+            prev.qty += qty;
+            prev.freeQty += lineFreeQty(item);
+            prev.revenue += revenue;
+          } else {
+            map.set(key, {
+              name: setName,
+              category: 'SET',
+              qty,
+              freeQty: lineFreeQty(item),
+              revenue,
+              unitPrice,
+              isSet: true,
+              setContents: formatSetContents(item.setItems, 1),
+            });
+          }
+        }
+      }
+      for (const line of explodeSetCountLines(item, lookup)) {
+        const bucket = soldCategoryBucket(line.categoryType)
+          ?? (lookup
+            ? soldCategoryBucket(resolveLineCategoryType({
+              name: line.name,
+              qty: line.qty,
+              unitPrice: 0,
+              menuItemId: line.menuItemId,
+              categoryId: line.categoryId,
+            }, lookup))
+            : null)
+          ?? 'Food';
+        const qty = Math.max(0, Number(line.qty) || 0);
+        if (qty <= 0) continue;
+        const revenue = share > 0 ? line.billed * share : 0;
+        const itemName = String(line.name ?? '').replace(/\s*[·•]\s*FREE\s*$/i, '').trim() || 'Item';
+        const key = `${bucket}|${itemName.toLowerCase()}`;
+        const prev = map.get(key);
+        if (prev) {
+          prev.qty += qty;
+          prev.freeQty += line.freeQty;
+          prev.revenue += revenue;
+        } else {
+          map.set(key, {
+            name: itemName,
+            category: bucket,
+            qty,
+            freeQty: line.freeQty,
+            revenue,
+          });
+        }
       }
     }
   }
@@ -697,6 +867,7 @@ export interface ReportGridRow {
   guests: number;
   itemName: string;
   qty: number;
+  freeQty?: number;
   unitPrice: number;
   itemTotal: number;
   free?: boolean;
@@ -715,6 +886,9 @@ export interface ReportGridRow {
   cardName: string;
   cardNumber: string;
   status: string;
+  isSet?: boolean;
+  /** SET inner items, qty already × line qty. */
+  setContents?: string[];
   /** Person who opened the table. Blank when that person was not saved. */
   openedBy: string;
   openedAt: string;
@@ -739,46 +913,78 @@ function mergeLineItemsForReport(items: OrderItem[]): {
   key: string;
   itemName: string;
   qty: number;
+  freeQty: number;
   unitPrice: number;
   itemTotal: number;
   free: boolean;
+  isSet: boolean;
+  setContents: string[];
 }[] {
   const map = new Map<
     string,
-    { key: string; itemName: string; qty: number; unitPrice: number; itemTotal: number; free: boolean }
+    {
+      key: string;
+      itemName: string;
+      qty: number;
+      freeQty: number;
+      unitPrice: number;
+      itemTotal: number;
+      free: boolean;
+      setItems: OrderItem['setItems'];
+    }
   >();
 
   for (const item of items) {
     if (item.status === 'Voided') continue;
     const raw = item as unknown as Record<string, unknown>;
     const menuItemId = String(item.menuItemId ?? raw.menuItemId ?? raw.menu_item_id ?? '').trim();
-    const name = String(item.name ?? '').trim();
+    const name = String(item.name ?? '').replace(/\s*[·•]\s*FREE\s*$/i, '').trim();
     const size = String(item.size ?? '').trim();
     const unitPrice = Number(item.unitPrice ?? 0);
-    const free = isFreeLine(item);
     const displayName = size ? `${name} (${size})` : name;
+    const setSig = setItemsSignature(item.setItems);
     const mergeKey = menuItemId
-      ? `mid:${menuItemId}|${unitPrice.toFixed(2)}|${free ? 'free' : 'paid'}`
-      : `lbl:${displayName.toLowerCase()}|${unitPrice.toFixed(2)}|${free ? 'free' : 'paid'}`;
+      ? `mid:${menuItemId}|${size.toLowerCase()}|${unitPrice.toFixed(2)}|${setSig}`
+      : `lbl:${displayName.toLowerCase()}|${unitPrice.toFixed(2)}|${setSig}`;
     const qty = item.qty ?? 1;
+    const freeQty = lineFreeQty(item);
     const addTotal = billedLineTotal(item);
     const prev = map.get(mergeKey);
     if (prev) {
       prev.qty += qty;
+      prev.freeQty += freeQty;
       prev.itemTotal += addTotal;
     } else {
       map.set(mergeKey, {
         key: mergeKey,
         itemName: displayName,
         qty,
+        freeQty,
         unitPrice,
         itemTotal: addTotal,
-        free,
+        free: false,
+        setItems: item.setItems?.length ? item.setItems : null,
       });
     }
   }
 
-  return Array.from(map.values());
+  return Array.from(map.values()).map((row) => ({
+    key: row.key,
+    itemName: row.itemName,
+    qty: row.qty,
+    freeQty: row.freeQty,
+    unitPrice: row.unitPrice,
+    itemTotal: row.itemTotal,
+    free: row.freeQty > 0 && row.freeQty >= row.qty,
+    isSet: Boolean(row.setItems?.length),
+    setContents: formatSetContents(row.setItems, row.qty),
+  }));
+}
+
+function reportItemExportCell(name: string, isSet?: boolean, setContents?: string[]): string {
+  const title = isSet ? `SET · ${name}` : name;
+  if (!setContents?.length) return title;
+  return [title, ...setContents.map((line) => `  ${line}`)].join('\n');
 }
 
 function compareOrderId(a: string, b: string): number {
@@ -926,7 +1132,10 @@ export function buildReportGridRows(
     const vat = settled.vat;
     const orderTotal = settled.billTotal;
     const totalAfterDiscount = settled.collected > 0 ? settled.collected : settled.grandTotal;
-    const guests = Number(d.guestCount ?? d.covers ?? 1) || 1;
+    const guests = (() => {
+      const n = Number(d.guestCount ?? d.covers);
+      return Number.isFinite(n) ? Math.max(0, n) : 1;
+    })();
     const raw = d as unknown as Record<string, unknown>;
     const zoneLabel = String(
       d.zoneLabel ?? raw.zone_label ?? raw.zone ?? '',
@@ -974,6 +1183,7 @@ export function buildReportGridRows(
         ...base,
         itemName: '(No line items in API)',
         qty: 0,
+        freeQty: 0,
         unitPrice: 0,
         itemTotal: 0,
         free: false,
@@ -991,6 +1201,7 @@ export function buildReportGridRows(
           ? '(All items voided)'
           : '(No billable line items)',
         qty: 0,
+        freeQty: 0,
         unitPrice: 0,
         itemTotal: 0,
         free: false,
@@ -1003,8 +1214,11 @@ export function buildReportGridRows(
       rows.push({
         key: `${d.paymentId}-${line.key}`,
         ...base,
-        itemName: line.free ? `${line.itemName} · FREE` : line.itemName,
+        itemName: line.itemName,
+        isSet: line.isSet,
+        setContents: line.setContents,
         qty: line.qty,
+        freeQty: line.freeQty,
         unitPrice: line.unitPrice,
         itemTotal: line.itemTotal,
         free: line.free,
@@ -1084,7 +1298,10 @@ export function buildShopReportCsv(
   const colTotals = gridColumnTotals(gridRows);
   const totalOrders = checks.length;
   const totalGuests = checks.reduce(
-    (s, d) => s + (Number(d.guestCount ?? d.covers ?? 1) || 1),
+    (s, d) => {
+      const n = Number(d.guestCount ?? d.covers);
+      return s + (Number.isFinite(n) ? Math.max(0, n) : 1);
+    },
     0,
   );
   const generatedLabel = generatedAt.toLocaleDateString('en-US', {
@@ -1109,25 +1326,35 @@ export function buildShopReportCsv(
   lines.push(csvRow(['Food qty', Math.round(categorySales.foodQty)]));
   lines.push(csvRow(['Total Drink Sales', moneyCsv(categorySales.drink)]));
   lines.push(csvRow(['Drink qty', Math.round(categorySales.drinkQty)]));
+  lines.push(csvRow(['SET sales', moneyCsv(categorySales.set)]));
+  lines.push(csvRow(['SET qty', Math.round(categorySales.setQty)]));
   lines.push(csvRow(['Free items', Math.round(categorySales.freeQty)]));
   lines.push('');
 
   const soldItems = aggregateSoldItems(orderDetails, menuLookup);
   lines.push(csvRow(['Items sold']));
-  lines.push(csvRow(['Category', 'Item', 'Qty', 'Free qty', 'Amount']));
+  lines.push(csvRow(['Category', 'Item', 'Qty', 'Free qty', 'Price', 'Amount']));
   for (const row of soldItems.filter((i) => i.category === 'Food')) {
-    lines.push(csvRow(['Food', row.name, row.qty, row.freeQty, moneyCsv(row.revenue)]));
+    lines.push(csvRow(['Food', row.name, row.qty, row.freeQty, '', moneyCsv(row.revenue)]));
   }
-  lines.push(csvRow(['Food total', '', Math.round(categorySales.foodQty), soldItems.filter((i) => i.category === 'Food').reduce((s, i) => s + i.freeQty, 0), moneyCsv(categorySales.food)]));
+  lines.push(csvRow(['Food total', '', Math.round(categorySales.foodQty), soldItems.filter((i) => i.category === 'Food').reduce((s, i) => s + i.freeQty, 0), '', moneyCsv(categorySales.food)]));
   lines.push('');
   for (const row of soldItems.filter((i) => i.category === 'Drink')) {
-    lines.push(csvRow(['Drink', row.name, row.qty, row.freeQty, moneyCsv(row.revenue)]));
+    lines.push(csvRow(['Drink', row.name, row.qty, row.freeQty, '', moneyCsv(row.revenue)]));
   }
-  lines.push(csvRow(['Drink total', '', Math.round(categorySales.drinkQty), soldItems.filter((i) => i.category === 'Drink').reduce((s, i) => s + i.freeQty, 0), moneyCsv(categorySales.drink)]));
+  lines.push(csvRow(['Drink total', '', Math.round(categorySales.drinkQty), soldItems.filter((i) => i.category === 'Drink').reduce((s, i) => s + i.freeQty, 0), '', moneyCsv(categorySales.drink)]));
+  lines.push('');
+  for (const row of soldItems.filter((i) => i.category === 'SET')) {
+    lines.push(csvRow(['SET', reportItemExportCell(row.name, true, row.setContents), row.qty, row.freeQty, row.unitPrice != null ? moneyCsv(row.unitPrice) : '', moneyCsv(row.revenue)]));
+  }
+  lines.push(csvRow(['SET total', '', Math.round(categorySales.setQty), soldItems.filter((i) => i.category === 'SET').reduce((s, i) => s + i.freeQty, 0), '', moneyCsv(categorySales.set)]));
   lines.push('');
 
   lines.push(csvRow(['Financial Summary']));
   lines.push(csvRow(['Label', 'Amount']));
+  lines.push(csvRow(['Food', moneyCsv(categorySales.food)]));
+  lines.push(csvRow(['Drink', moneyCsv(categorySales.drink)]));
+  lines.push(csvRow(['SET', moneyCsv(categorySales.set)]));
   lines.push(csvRow(['Net Sales', moneyCsv(financial.subtotal)]));
   lines.push(csvRow(['Service Charge', moneyCsv(financial.serviceCharge)]));
   lines.push(csvRow(['Tax Collected', moneyCsv(financial.vat)]));
@@ -1170,6 +1397,7 @@ export function buildShopReportCsv(
       'Guests',
       'Items',
       'Qty',
+      'Free qty',
       'Price',
       'Item Total',
       'FREE',
@@ -1204,8 +1432,9 @@ export function buildShopReportCsv(
         row.zoneLabel,
         row.orderTypeName,
         row.guests,
-        row.itemName,
+        reportItemExportCell(row.itemName, row.isSet, row.setContents),
         row.qty || '',
+        row.freeQty ? row.freeQty : '',
         row.qty ? moneyCsv(row.unitPrice) : '',
         row.qty ? moneyCsv(row.itemTotal) : '',
         row.free ? 'FREE' : '',

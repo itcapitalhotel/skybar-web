@@ -31,7 +31,7 @@ const th =
   'border border-gray-300 bg-gray-50 px-2 py-1.5 text-left text-[10px] font-semibold uppercase tracking-wide text-gray-600 whitespace-nowrap print:px-1 print:py-0.5 print:tracking-normal';
 const td = 'border border-gray-300 px-2 py-1.5 text-[11px] text-gray-800 align-middle print:px-1 print:py-0.5 print:text-[8px]';
 /** Wide enough that a typical item name wraps once, never more than two lines. */
-const itemCol = 'min-w-[14rem] w-[16rem] max-w-[16rem] print:min-w-0 print:w-auto print:max-w-[7.5rem]';
+const itemCol = 'min-w-[16rem] w-[18rem] max-w-[20rem] print:min-w-0 print:w-auto print:max-w-[9rem]';
 const tdNum = `${td} text-right tabular-nums whitespace-nowrap font-medium text-gray-900`;
 
 const sectionTitle =
@@ -88,6 +88,7 @@ interface SkyBarShopReportProps {
   loading?: boolean;
   onViewOrder?: (paymentId: string) => void;
   onReopenOrder?: (row: ReportGridRow) => void;
+  canReprint?: boolean;
   /** GET /analytics/summary mix — foodSales / drinkSales / freeQty */
   summaryMix?: Pick<AnalyticsSummary, 'foodSales' | 'drinkSales' | 'foodQty' | 'drinkQty' | 'freeQty'> | null;
 }
@@ -103,6 +104,7 @@ export default function SkyBarShopReport({
   loading,
   onViewOrder,
   onReopenOrder,
+  canReprint = true,
   summaryMix,
 }: SkyBarShopReportProps) {
   const checks = uniqueChecks(orderDetails);
@@ -114,6 +116,7 @@ export default function SkyBarShopReport({
   const soldItems = aggregateSoldItems(checks, menuLookup);
   const soldFood = soldItems.filter((i) => i.category === 'Food');
   const soldDrink = soldItems.filter((i) => i.category === 'Drink');
+  const soldSets = soldItems.filter((i) => i.category === 'SET');
   const discountLines = discountBreakdown(checks);
   const paymentRows = paymentBreakdown?.length
     ? paymentRowsFromApi(paymentBreakdown, checks)
@@ -122,7 +125,10 @@ export default function SkyBarShopReport({
   const colTotals = gridColumnTotals(gridRows);
   const totalOrders = checks.length;
   const totalGuests = checks.reduce(
-    (s, d) => s + (Number(d.guestCount ?? d.covers ?? 1) || 1),
+    (s, d) => {
+      const n = Number(d.guestCount ?? d.covers);
+      return s + (Number.isFinite(n) ? Math.max(0, n) : 1);
+    },
     0,
   );
   const countedPayments = paymentRows.filter((r) => !isEntMethod(r.method));
@@ -156,7 +162,7 @@ export default function SkyBarShopReport({
     );
   }, [generatedAt]);
   const rangeLabel = formatServicePeriod(dateFrom, dateTo);
-  const categoryLineTotal = categorySales.food + categorySales.drink;
+  const categoryLineTotal = categorySales.food + categorySales.drink + categorySales.set;
 
   return (
     <div className="skybar-shop-report bg-white text-gray-900 rounded-lg shadow-sm border border-gray-300 overflow-hidden print:overflow-visible print:shadow-none print:rounded-none print:border-0">
@@ -219,6 +225,11 @@ export default function SkyBarShopReport({
                     value={formatReportMoney(categorySales.drink)}
                   />
                   <SummaryMetricRow
+                    label="SET"
+                    sublabel={`${Math.round(categorySales.setQty)} sold · set price`}
+                    value={formatReportMoney(categorySales.set)}
+                  />
+                  <SummaryMetricRow
                     label="Free items"
                     sublabel="Qty counted, $0 sales"
                     value={String(Math.round(categorySales.freeQty))}
@@ -235,11 +246,12 @@ export default function SkyBarShopReport({
         </section>
 
         <section className="xl:col-span-2">
-          <h2 className={sectionTitle}>Items sold (food / drink)</h2>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 print:grid-cols-2 print:gap-3">
+          <h2 className={sectionTitle}>Items sold</h2>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 print:grid-cols-3 print:gap-3">
             {([
               ['Food', soldFood, categorySales.foodQty, categorySales.food],
               ['Drink', soldDrink, categorySales.drinkQty, categorySales.drink],
+              ['SET', soldSets, categorySales.setQty, categorySales.set],
             ] as const).map(([label, rows, qty, sales]) => (
               <div key={label}>
                 <p className="text-[10px] font-medium uppercase tracking-wide text-gray-400 mb-2">
@@ -254,16 +266,22 @@ export default function SkyBarShopReport({
                         <th className={th}>Item</th>
                         <th className={`${th} text-right`}>Qty</th>
                         <th className={`${th} text-right`}>Free</th>
+                        {label === 'SET' ? <th className={`${th} text-right`}>Price</th> : null}
                         <th className={`${th} text-right`}>Amount</th>
                       </tr>
                     </thead>
                     <tbody>
                       {rows.map((row) => (
-                        <tr key={`${label}-${row.name}`}>
-                          <td className={td}>{row.name}</td>
+                        <tr key={`${label}-${row.name}-${row.unitPrice ?? ''}-${row.setContents?.join('|') ?? ''}`}>
+                          <td className={`${td} align-top`}>
+                            <SetItemLabel name={row.name} isSet={row.isSet} contents={row.setContents} />
+                          </td>
                           <td className={tdNum}>{row.qty}</td>
                           <td className={tdNum}>{row.freeQty ? row.freeQty : '—'}</td>
-                          <td className={tdNum}>{formatReportMoney(row.revenue)}</td>
+                          {label === 'SET' ? (
+                            <td className={tdNum}>{row.unitPrice != null ? formatReportMoney(row.unitPrice) : '—'}</td>
+                          ) : null}
+                          <td className={tdNum}>{row.revenue ? formatReportMoney(row.revenue) : '—'}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -273,6 +291,7 @@ export default function SkyBarShopReport({
             ))}
           </div>
           <p className="text-[10px] text-gray-500 mt-2">
+            SET price stays on the SET. Food and drink lists count what is inside a SET, with no SET price on those lines.
             Free items {Math.round(categorySales.freeQty)} · $0.00 on complimentary / 100% lines. Qty still counted.
           </p>
         </section>
@@ -287,7 +306,22 @@ export default function SkyBarShopReport({
               </tr>
             </thead>
             <tbody>
-              <SummaryMetricRow label="Net Sales" value={formatReportMoney(financial.subtotal)} />
+              <SummaryMetricRow
+                label="Food"
+                sublabel={`${Math.round(categorySales.foodQty)} sold`}
+                value={formatReportMoney(categorySales.food)}
+              />
+              <SummaryMetricRow
+                label="Drink"
+                sublabel={`${Math.round(categorySales.drinkQty)} sold`}
+                value={formatReportMoney(categorySales.drink)}
+              />
+              <SummaryMetricRow
+                label="SET"
+                sublabel={`${Math.round(categorySales.setQty)} sold`}
+                value={formatReportMoney(categorySales.set)}
+              />
+              <SummaryMetricRow label="Net Sales" value={formatReportMoney(financial.subtotal)} emphasize />
               <SummaryMetricRow label="Service Charge" value={formatReportMoney(financial.serviceCharge)} />
               <SummaryMetricRow label="Tax Collected" value={formatReportMoney(financial.vat)} />
               <SummaryMetricRow label="Total Revenue" value={formatReportMoney(financial.billTotal)} emphasize />
@@ -402,6 +436,7 @@ export default function SkyBarShopReport({
                     'Guests',
                     'Items',
                     'Qty',
+                    'Free qty',
                     'Price',
                     'Item Total',
                     'Subtotal',
@@ -435,24 +470,24 @@ export default function SkyBarShopReport({
               <tbody>
                 {loading ? (
                   <tr>
-                    <td colSpan={onViewOrder ? 28 : 27} className={`${td} text-center py-8 text-gray-500`}>
+                    <td colSpan={onViewOrder ? 29 : 28} className={`${td} text-center py-8 text-gray-500`}>
                       Loading line items…
                     </td>
                   </tr>
                 ) : gridRows.length === 0 ? (
                   <tr>
-                    <td colSpan={onViewOrder ? 28 : 27} className={`${td} text-center py-8 text-gray-500`}>
+                    <td colSpan={onViewOrder ? 29 : 28} className={`${td} text-center py-8 text-gray-500`}>
                       No transactions for the selected range.
                     </td>
                   </tr>
                 ) : (
                   gridRows.map((row) => (
-                    <ReportGridRowView key={row.key} row={row} onViewOrder={onViewOrder} onReopenOrder={onReopenOrder} />
+                    <ReportGridRowView key={row.key} row={row} onViewOrder={onViewOrder} onReopenOrder={onReopenOrder} canReprint={canReprint} />
                   ))
                 )}
                 {gridRows.length > 0 && !loading ? (
                   <tr className="bg-gray-50">
-                    <td className={`${td} font-semibold text-gray-800`} colSpan={9}>
+                    <td className={`${td} font-semibold text-gray-800`} colSpan={10}>
                       Column totals
                     </td>
                     <td className={tdNum}>{formatReportMoney(colTotals.subtotal)}</td>
@@ -480,14 +515,49 @@ export default function SkyBarShopReport({
   );
 }
 
+function SetItemLabel({
+  name,
+  isSet,
+  contents,
+}: {
+  name: string;
+  isSet?: boolean;
+  contents?: string[];
+}) {
+  const title = contents?.length ? `${isSet ? 'SET · ' : ''}${name}\n${contents.join('\n')}` : name;
+  return (
+    <div className="leading-snug break-words" title={title}>
+      <span className="font-medium text-gray-900">
+        {isSet ? (
+          <span className="mr-1 inline-flex align-middle text-[8px] font-semibold uppercase tracking-wide px-1 py-px rounded border border-rose-300 bg-rose-50 text-rose-700 print:border-gray-400 print:bg-transparent print:px-0.5">
+            SET
+          </span>
+        ) : null}
+        {name}
+      </span>
+      {contents?.length ? (
+        <ul className="mt-1 pl-2 border-l border-gray-300 space-y-px">
+          {contents.map((line, i) => (
+            <li key={`${line}-${i}`} className="text-[10px] text-gray-500 print:text-[7px] leading-snug">
+              {line}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </div>
+  );
+}
+
 function ReportGridRowView({
   row,
   onViewOrder,
   onReopenOrder,
+  canReprint,
 }: {
   row: ReportGridRow;
   onViewOrder?: (paymentId: string) => void;
   onReopenOrder?: (row: ReportGridRow) => void;
+  canReprint?: boolean;
 }) {
   const [printing, setPrinting] = useState(false);
   const showOrderFinancials =
@@ -523,12 +593,13 @@ function ReportGridRowView({
       <td className={`${td} whitespace-nowrap`}>{row.zoneLabel || '—'}</td>
       <td className={`${td} whitespace-nowrap`}>{row.orderTypeName || '—'}</td>
       <td className={`${td} text-center`}>{row.guests}</td>
-      <td className={`${td} ${itemCol}`}>
-        <span className="line-clamp-2 leading-snug break-words" title={row.itemName}>
-          {row.itemName}
-        </span>
+      <td className={`${td} ${itemCol} align-top`}>
+        <SetItemLabel name={row.itemName} isSet={row.isSet} contents={row.setContents} />
       </td>
       <td className={`${td} text-center`}>{row.qty || '—'}</td>
+      <td className={`${td} text-center ${row.freeQty ? 'text-emerald-700' : ''}`}>
+        {row.freeQty ? row.freeQty : '—'}
+      </td>
       <td className={tdNum}>{row.qty ? formatReportMoney(row.unitPrice) : '—'}</td>
       <td className={tdNum}>{row.qty ? formatReportMoney(row.itemTotal) : '—'}</td>
       <td className={tdNum}>{showMoney(row.subtotal)}</td>
@@ -577,6 +648,7 @@ function ReportGridRowView({
               >
                 <Eye size={14} />
               </button>
+              {canReprint ? (
               <button
                 type="button"
                 title="Print bill"
@@ -586,6 +658,7 @@ function ReportGridRowView({
               >
                 <Printer size={14} />
               </button>
+              ) : null}
               {row.orderId && onReopenOrder ? (
                 <button
                   type="button"
