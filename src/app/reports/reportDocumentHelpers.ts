@@ -861,6 +861,7 @@ export function grossBillTotal(
 export interface ReportGridRow {
   key: string;
   orderLabel: string;
+  tableId: string;
   tableLabel: string;
   zoneLabel: string;
   orderTypeName: string;
@@ -1145,6 +1146,7 @@ export function buildReportGridRows(
     ).trim() || '—';
     const base = {
       orderLabel: shortOrderLabel(d),
+      tableId: String(d.tableId ?? '').trim(),
       tableLabel: visibleTableLabel(d.tableLabel) || '—',
       zoneLabel,
       orderTypeName,

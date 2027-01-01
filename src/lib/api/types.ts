@@ -472,6 +472,17 @@ export interface TableOrder {
   depositAmount?: number;
   depositMethod?: DepositMethod | null;
   amountDue?: number;
+  pendingBill?: {
+    kinds?: string[] | null;
+    discountTotal?: number | null;
+    discountFood?: number | null;
+    discountDrink?: number | null;
+    discountTotalPercent?: number | null;
+    discountFoodPercent?: number | null;
+    discountDrinkPercent?: number | null;
+    itemDiscounts?: { itemId: string; amount?: number | null; percent?: number | null }[] | null;
+    tip?: number | null;
+  } | null;
 }
 
 /** One cancelled line from GET /api/orders/voids (open and paid orders). */
@@ -582,6 +593,12 @@ export interface UpdateClosedOrderRequest {
   paymentId?: string;
   /** ISO time the check was closed. Updates the report closing time. */
   closedAt?: string;
+  /** ISO time the check was opened. Updates the report opening time. */
+  openedAt?: string;
+}
+
+export interface ReopenOrderRequest {
+  reason: string;
 }
 
 export interface VoidOrderItemRequest {
@@ -861,6 +878,7 @@ export interface PrintReceiptRequest {
   discountFoodPercent?: number | null;
   discountDrinkPercent?: number | null;
   itemDiscounts?: ItemDiscountLine[] | null;
+  kinds?: string[] | null;
   cashTendered?: number | null;
   roomNumber?: string | null;
   cardName?: string | null;

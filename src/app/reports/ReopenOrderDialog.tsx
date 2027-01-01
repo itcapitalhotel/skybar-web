@@ -27,6 +27,7 @@ interface FormState {
   orderTypeId: string;
   note: string;
   /** Local datetime-local value, yyyy-MM-ddTHH:mm */
+  openedAt: string;
   closedAt: string;
 }
 
@@ -92,6 +93,7 @@ function formFromDetail(detail: OrderDetailsResponse, paymentId: string, note: s
     guestCount: detail.covers != null && detail.covers >= 0 ? String(detail.covers) : '',
     orderTypeId: detail.orderTypeId ?? '',
     note,
+    openedAt: toDatetimeLocal(detail.openedAt),
     closedAt: toDatetimeLocal(closedSource),
   };
 }
@@ -153,11 +155,26 @@ function buildPatch(
     const note = form.note.trim();
     if (note && note !== base.note.trim()) body.note = note;
 
+    if (form.openedAt.trim() !== base.openedAt.trim()) {
+      if (!form.openedAt.trim()) return 'Enter an opening time.';
+      const opened = new Date(form.openedAt);
+      if (Number.isNaN(opened.getTime())) return 'Opening time is not a valid date.';
+      body.openedAt = opened.toISOString();
+    }
+
     if (form.closedAt.trim() !== base.closedAt.trim()) {
       if (!form.closedAt.trim()) return 'Enter a closing time.';
       const closed = new Date(form.closedAt);
       if (Number.isNaN(closed.getTime())) return 'Closing time is not a valid date.';
       body.closedAt = closed.toISOString();
+    }
+
+    if (form.openedAt.trim() && form.closedAt.trim()) {
+      const opened = new Date(form.openedAt);
+      const closed = new Date(form.closedAt);
+      if (!Number.isNaN(opened.getTime()) && !Number.isNaN(closed.getTime()) && opened.getTime() > closed.getTime()) {
+        return 'Opening time must be before closing time.';
+      }
     }
   }
 
@@ -213,6 +230,7 @@ export default function ReopenOrderDialog({
   paymentId,
   onClose,
   onChanged,
+  onReopened,
 }: {
   orderId: string;
   orderLabel: string;
@@ -220,6 +238,7 @@ export default function ReopenOrderDialog({
   paymentId: string;
   onClose: () => void;
   onChanged: () => void;
+  onReopened?: (tableId: string) => void;
 }) {
   const [detail, setDetail] = useState<OrderDetailsResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -228,7 +247,7 @@ export default function ReopenOrderDialog({
   const [baselines, setBaselines] = useState<FormState[]>([]);
   const [saving, setSaving] = useState(false);
   const [reopening, setReopening] = useState(false);
-  const [confirmReopen, setConfirmReopen] = useState(false);
+  const [reopenReason, setReopenReason] = useState('');
   const [error, setError] = useState('');
   const [orderTypes, setOrderTypes] = useState<OrderType[]>(FALLBACK_ORDER_TYPES);
   const [entTypes, setEntTypes] = useState<EntType[]>(FALLBACK_ENT_TYPES);
@@ -330,7 +349,7 @@ export default function ReopenOrderDialog({
           return;
         }
         await ordersApi.updateClosed(orderId, patch);
-        if (patch.guestCount != null || patch.orderTypeId || patch.note || patch.closedAt) partySent = true;
+        if (patch.guestCount != null || patch.orderTypeId || patch.note || patch.closedAt || patch.openedAt) partySent = true;
         saved += 1;
       }
       if (saved === 0) {
@@ -338,6 +357,14 @@ export default function ReopenOrderDialog({
         return;
       }
       toast.success(`Payment updated on ${tableLabel}. The order stays closed.`);
+      const loaded = await ordersApi.getDetails(orderId);
+      const rows = loaded.payments?.length ? loaded.payments : [];
+      const next = rows.length
+        ? rows.map((payment) => formFromDetail(loaded, payment.paymentId, forms[0]?.note ?? ''))
+        : [formFromDetail(loaded, paymentId, forms[0]?.note ?? '')];
+      setDetail(loaded);
+      setForms(next);
+      setBaselines(next.map((row) => ({ ...row })));
       setHistoryKey((n) => n + 1);
       onChanged();
     } catch (err) {
@@ -348,29 +375,35 @@ export default function ReopenOrderDialog({
   };
 
   const reopenOrder = async () => {
+    const reason = reopenReason.trim();
+    if (!reason) {
+      setError('Write a reason to reopen this order.');
+      return;
+    }
+    if (reopening || saving) return;
     const form = forms[0];
     const baseline = baselines[0];
-    if (!form || !baseline || reopening || saving) return;
     const party: UpdateClosedOrderRequest = {};
-    const partyError = applyPartyFields(form, baseline, party);
-    if (partyError) {
-      setError(partyError);
-      setConfirmReopen(false);
-      return;
+    if (form && baseline && canUpdatePaid) {
+      const partyError = applyPartyFields(form, baseline, party);
+      if (partyError) {
+        setError(partyError);
+        return;
+      }
     }
     setReopening(true);
     setError('');
     try {
-      if (Object.keys(party).length > 0) {
+      if (canUpdatePaid && Object.keys(party).length > 0) {
         await ordersApi.updateClosed(orderId, party);
       }
-      await ordersApi.reopen(orderId);
+      const reopened = await ordersApi.reopen(orderId, { reason });
       toast.success(`${tableLabel} is occupied again. Change the items, then pay once.`);
       setHistoryKey((n) => n + 1);
       onChanged();
+      onReopened?.((reopened.tableId || detail?.tableId || '').trim());
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not reopen this order.');
-      setConfirmReopen(false);
     } finally {
       setReopening(false);
     }
@@ -405,99 +438,150 @@ export default function ReopenOrderDialog({
             <p className="text-sm text-rose-400">{loadError}</p>
           ) : forms.length > 0 ? (
             <>
-              {canUpdatePaid ? (
-              <section className="space-y-3">
-                <div>
-                  <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Correct payment</h3>
-                  <p className="text-xs text-muted-foreground mt-1">
-                    The order stays closed. Every payment on this check is listed here.
-                  </p>
-                </div>
+              {canReopen ? (
+                <section className="space-y-3">
+                  <div>
+                    <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Reopen to change items</h3>
+                    <p className="text-xs text-muted-foreground mt-1">
+                      The order goes back to active, {tableLabel} is occupied again, and the old payment is removed so it is not charged twice.
+                      Change the items on the floor, then pay again. Write a reason. It is saved in Audit.
+                    </p>
+                  </div>
+                  <label className="block space-y-1.5">
+                    <span className="text-xs font-medium text-muted-foreground">Reason</span>
+                    <textarea
+                      rows={3}
+                      maxLength={500}
+                      value={reopenReason}
+                      onChange={(e) => { setReopenReason(e.target.value); setError(''); }}
+                      placeholder="Why is this order reopening?"
+                      className="field-input w-full resize-none"
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => { void reopenOrder(); }}
+                    disabled={reopening || saving || !reopenReason.trim()}
+                    className="w-full h-9 rounded-lg bg-rose-600 text-white text-sm font-medium disabled:opacity-60"
+                  >
+                    {reopening ? 'Reopening…' : 'Reopen order'}
+                  </button>
+                </section>
+              ) : null}
 
-                {forms.map((form, index) => {
-                  const amount = Number(payments[index]?.amount ?? detail?.total ?? 0);
-                  return (
-                    <div key={form.paymentId || index} className="rounded-xl border border-border bg-muted/10 p-3 space-y-3">
-                      <p className="text-xs font-semibold text-foreground">
-                        {payments[index] ? paymentLabel(payments[index], index) : `${methodDisplay(form.method)} · $${amount.toFixed(2)}`}
-                      </p>
-                      <label className="block space-y-1">
-                        <span className="text-xs text-muted-foreground">Method</span>
-                        <select
-                          className="field-input w-full"
-                          value={form.method}
-                          onChange={(e) => patchPayment(index, { method: e.target.value as PayMethod })}
-                        >
-                          {METHODS.map((method) => (
-                            <option key={method.value} value={method.value}>{method.label}</option>
-                          ))}
-                        </select>
-                      </label>
-                      {form.method === 'ent' ? (
-                        <EntTypePicker
-                          types={entTypes}
-                          value={form.entType}
-                          onChange={(id) => patchPayment(index, { entType: id })}
-                        />
-                      ) : null}
-                      {form.method === 'card' ? (
-                        <div className="grid grid-cols-2 gap-3">
-                          <label className="block space-y-1">
-                            <span className="text-xs text-muted-foreground">Card name</span>
-                            <input
-                              className="field-input w-full"
-                              value={form.cardName}
-                              onChange={(e) => patchPayment(index, { cardName: e.target.value })}
-                              placeholder="Visa"
-                            />
-                          </label>
-                          <label className="block space-y-1">
-                            <span className="text-xs text-muted-foreground">Card number</span>
-                            <input
-                              className="field-input w-full"
-                              value={form.cardNumber}
-                              onChange={(e) => patchPayment(index, { cardNumber: e.target.value })}
-                              placeholder="123456"
-                            />
-                          </label>
-                        </div>
-                      ) : null}
-                      {form.method === 'cash' ? (
+              {canUpdatePaid ? (
+                <section className={`space-y-3 ${canReopen ? 'border-t border-border pt-4' : ''}`}>
+                  <div>
+                    <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Correct payment</h3>
+                    <p className="text-xs text-muted-foreground mt-1">
+                      The order stays closed. Every payment on this check is listed here.
+                    </p>
+                  </div>
+
+                  {forms.map((form, index) => {
+                    const amount = Number(payments[index]?.amount ?? detail?.total ?? 0);
+                    return (
+                      <div key={form.paymentId || index} className="rounded-xl border border-border bg-muted/10 p-3 space-y-3">
+                        <p className="text-xs font-semibold text-foreground">
+                          {payments[index] ? paymentLabel(payments[index], index) : `${methodDisplay(form.method)} · $${amount.toFixed(2)}`}
+                        </p>
                         <label className="block space-y-1">
-                          <span className="text-xs text-muted-foreground">Cash received</span>
+                          <span className="text-xs text-muted-foreground">Method</span>
+                          <select
+                            className="field-input w-full"
+                            value={form.method}
+                            onChange={(e) => patchPayment(index, { method: e.target.value as PayMethod })}
+                          >
+                            {METHODS.map((method) => (
+                              <option key={method.value} value={method.value}>{method.label}</option>
+                            ))}
+                          </select>
+                        </label>
+                        {form.method === 'ent' ? (
+                          <EntTypePicker
+                            types={entTypes}
+                            value={form.entType}
+                            onChange={(id) => patchPayment(index, { entType: id })}
+                          />
+                        ) : null}
+                        {form.method === 'card' ? (
+                          <div className="grid grid-cols-2 gap-3">
+                            <label className="block space-y-1">
+                              <span className="text-xs text-muted-foreground">Card name</span>
+                              <input
+                                className="field-input w-full"
+                                value={form.cardName}
+                                onChange={(e) => patchPayment(index, { cardName: e.target.value })}
+                                placeholder="Visa"
+                              />
+                            </label>
+                            <label className="block space-y-1">
+                              <span className="text-xs text-muted-foreground">Card number</span>
+                              <input
+                                className="field-input w-full"
+                                value={form.cardNumber}
+                                onChange={(e) => patchPayment(index, { cardNumber: e.target.value })}
+                                placeholder="123456"
+                              />
+                            </label>
+                          </div>
+                        ) : null}
+                        {form.method === 'cash' ? (
+                          <label className="block space-y-1">
+                            <span className="text-xs text-muted-foreground">Cash received</span>
+                            <input
+                              className="field-input w-full"
+                              inputMode="decimal"
+                              value={form.cashTendered}
+                              onChange={(e) => patchPayment(index, { cashTendered: e.target.value })}
+                              placeholder={amount.toFixed(2)}
+                            />
+                          </label>
+                        ) : null}
+                        {form.method === 'room' ? (
+                          <label className="block space-y-1">
+                            <span className="text-xs text-muted-foreground">Room number</span>
+                            <input
+                              className="field-input w-full"
+                              value={form.roomNumber}
+                              onChange={(e) => patchPayment(index, { roomNumber: e.target.value })}
+                            />
+                          </label>
+                        ) : null}
+                        <label className="block space-y-1">
+                          <span className="text-xs text-muted-foreground">Tip</span>
                           <input
                             className="field-input w-full"
                             inputMode="decimal"
-                            value={form.cashTendered}
-                            onChange={(e) => patchPayment(index, { cashTendered: e.target.value })}
-                            placeholder={amount.toFixed(2)}
+                            value={form.tip}
+                            onChange={(e) => patchPayment(index, { tip: e.target.value })}
                           />
                         </label>
-                      ) : null}
-                      {form.method === 'room' ? (
-                        <label className="block space-y-1">
-                          <span className="text-xs text-muted-foreground">Room number</span>
-                          <input
-                            className="field-input w-full"
-                            value={form.roomNumber}
-                            onChange={(e) => patchPayment(index, { roomNumber: e.target.value })}
-                          />
-                        </label>
-                      ) : null}
-                      <label className="block space-y-1">
-                        <span className="text-xs text-muted-foreground">Tip</span>
-                        <input
-                          className="field-input w-full"
-                          inputMode="decimal"
-                          value={form.tip}
-                          onChange={(e) => patchPayment(index, { tip: e.target.value })}
-                        />
-                      </label>
-                    </div>
-                  );
-                })}
+                      </div>
+                    );
+                  })}
 
-                <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-2 gap-3">
+                    <label className="block space-y-1">
+                      <span className="text-xs text-muted-foreground">Opening time</span>
+                      <input
+                        type="datetime-local"
+                        className="field-input w-full"
+                        value={forms[0].openedAt}
+                        onChange={(e) => patchShared({ openedAt: e.target.value })}
+                      />
+                    </label>
+                    <label className="block space-y-1">
+                      <span className="text-xs text-muted-foreground">Closing time</span>
+                      <input
+                        type="datetime-local"
+                        className="field-input w-full"
+                        value={forms[0].closedAt}
+                        onChange={(e) => patchShared({ closedAt: e.target.value })}
+                      />
+                    </label>
+                  </div>
+
                   <label className="block space-y-1">
                     <span className="text-xs text-muted-foreground">Guests</span>
                     <input
@@ -507,98 +591,48 @@ export default function ReopenOrderDialog({
                       onChange={(e) => patchShared({ guestCount: e.target.value })}
                     />
                   </label>
+
                   <label className="block space-y-1">
-                    <span className="text-xs text-muted-foreground">Closing time</span>
-                    <input
-                      type="datetime-local"
+                    <span className="text-xs text-muted-foreground">Order type</span>
+                    <select
                       className="field-input w-full"
-                      value={forms[0].closedAt}
-                      onChange={(e) => patchShared({ closedAt: e.target.value })}
+                      value={forms[0].orderTypeId}
+                      onChange={(e) => patchShared({ orderTypeId: e.target.value })}
+                    >
+                      {!forms[0].orderTypeId ? <option value="">Choose a type</option> : null}
+                      {orderTypes.map((type) => (
+                        <option key={type.id} value={type.id}>{type.name}</option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label className="block space-y-1">
+                    <span className="text-xs text-muted-foreground">Note</span>
+                    <input
+                      className="field-input w-full"
+                      value={forms[0].note}
+                      onChange={(e) => patchShared({ note: e.target.value })}
+                      placeholder="Corrected method"
                     />
                   </label>
-                </div>
 
-                <label className="block space-y-1">
-                  <span className="text-xs text-muted-foreground">Order type</span>
-                  <select
-                    className="field-input w-full"
-                    value={forms[0].orderTypeId}
-                    onChange={(e) => patchShared({ orderTypeId: e.target.value })}
-                  >
-                    {!forms[0].orderTypeId ? <option value="">Choose a type</option> : null}
-                    {orderTypes.map((type) => (
-                      <option key={type.id} value={type.id}>{type.name}</option>
-                    ))}
-                  </select>
-                </label>
-
-                <label className="block space-y-1">
-                  <span className="text-xs text-muted-foreground">Note</span>
-                  <input
-                    className="field-input w-full"
-                    value={forms[0].note}
-                    onChange={(e) => patchShared({ note: e.target.value })}
-                    placeholder="Corrected method"
-                  />
-                </label>
-
-                <button
-                  type="button"
-                  onClick={() => { void savePayment(); }}
-                  disabled={saving || reopening}
-                  className="w-full h-9 rounded-lg bg-primary text-primary-foreground text-sm font-medium disabled:opacity-60"
-                >
-                  {saving ? 'Saving…' : 'Save payment correction'}
-                </button>
-              </section>
-              ) : null}
-
-              {canReopen ? (
-              <section className="space-y-3 border-t border-border pt-4">
-                <div>
-                  <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Reopen to change items</h3>
-                  <p className="text-xs text-muted-foreground mt-1">
-                    The order goes back to active, {tableLabel} is occupied again, and the old payment is removed so it is not charged twice.
-                    Guest count and order type above are saved on the table. Change the items on the floor, then pay again. This fails if the table already has another open order.
-                  </p>
-                </div>
-                {confirmReopen ? (
-                  <div className="flex gap-2">
-                    <button
-                      type="button"
-                      onClick={() => { void reopenOrder(); }}
-                      disabled={reopening || saving}
-                      className="flex-1 h-9 rounded-lg bg-rose-600 text-white text-sm font-medium disabled:opacity-60"
-                    >
-                      {reopening ? 'Reopening…' : 'Reopen order'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmReopen(false)}
-                      disabled={reopening}
-                      className="h-9 px-3 rounded-lg border border-border text-sm"
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                ) : (
                   <button
                     type="button"
-                    onClick={() => { setConfirmReopen(true); setError(''); }}
-                    disabled={reopening || saving}
-                    className="w-full h-9 rounded-lg border border-rose-500/40 text-rose-400 text-sm font-medium hover:bg-rose-500/10 disabled:opacity-60"
+                    onClick={() => { void savePayment(); }}
+                    disabled={saving || reopening}
+                    className="w-full h-9 rounded-lg bg-primary text-primary-foreground text-sm font-medium disabled:opacity-60"
                   >
-                    Reopen order
+                    {saving ? 'Saving…' : 'Save payment correction'}
                   </button>
-                )}
-              </section>
+                </section>
               ) : null}
 
               {showAudit ? (
-                <AuditHistoryPanel orderId={orderId} timezone={timezone} refreshKey={historyKey} />
-              ) : (
-                <p className="text-[11px] text-muted-foreground">Edits and reopens are written to the manager audit log.</p>
-              )}
+                <section className="space-y-3 border-t border-border pt-4">
+                  <p className="text-[11px] text-muted-foreground">Edits and reopens are written to the manager audit log, including the reopen reason.</p>
+                  <AuditHistoryPanel orderId={orderId} timezone={timezone} refreshKey={historyKey} />
+                </section>
+              ) : null}
             </>
           ) : null}
 

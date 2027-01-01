@@ -9,7 +9,7 @@ import { clearAuthToken } from '@/lib/api/config';
 import { resetAuthSession } from '@/hooks/useAuthUser';
 import { useAuthRole, useAuthUser } from '@/hooks/useAuthUser';
 import { NAV_TABS } from '@/lib/navRoles';
-import { hasAccess } from '@/lib/accessRules';
+import { canOpenFloor, canOpenReports, hasAccess } from '@/lib/accessRules';
 import type { UserRole } from '@/lib/api/types';
 import {
   ChevronDown,
@@ -51,7 +51,11 @@ export default function TopNav({ onLockTerminal }: TopNavProps) {
   const currentRole = useAuthRole();
   const authUser = useAuthUser();
 
-  const visibleTabs = NAV_TABS.filter((tab) => hasAccess(currentRole, tab.ruleId));
+  const visibleTabs = NAV_TABS.filter((tab) => {
+    if (tab.href === '/') return canOpenFloor(currentRole);
+    if (tab.href === '/reports') return canOpenReports(currentRole);
+    return hasAccess(currentRole, tab.ruleId);
+  });
 
   useLayoutEffect(() => {
     const update = () => {

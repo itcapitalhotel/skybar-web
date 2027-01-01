@@ -3,9 +3,17 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { X, CreditCard, Banknote, QrCode, BedDouble, Ticket, CheckCircle2, ChevronRight, Printer } from 'lucide-react';
 import { toast } from 'sonner';
-import { menuApi, menuCategoryApi, paymentsApi, receiptsApi } from '@/lib/api/client';
+import { menuApi, menuCategoryApi, ordersApi, paymentsApi, receiptsApi } from '@/lib/api/client';
 import { applyVenueRates, loadVenueRates, venueGrossMultiplier, DEFAULT_VENUE_RATES } from '@/lib/venueRates';
-import { billDiscountHasValue, clearBillDiscount, readBillDiscount, writeBillDiscount, type BillDiscountDraft } from '@/lib/billDiscountDraft';
+import {
+  billDiscountHasValue,
+  clearBillDiscount,
+  draftFromPending,
+  pendingFromDraft,
+  readBillDiscount,
+  writeBillDiscount,
+  type BillDiscountDraft,
+} from '@/lib/billDiscountDraft';
 import { getAuthUser } from '@/lib/api/config';
 import { useAuthRole } from '@/hooks/useAuthUser';
 import { hasAccess } from '@/lib/accessRules';
@@ -308,9 +316,13 @@ export default function PaymentModal({
   const [processing, setProcessing] = useState(false);
   const [success, setSuccess] = useState(false);
   const [carriedFromBillCheck, setCarriedFromBillCheck] = useState(false);
+  const [pendingReady, setPendingReady] = useState(false);
   const [rates, setRates] = useState(DEFAULT_VENUE_RATES);
   /** Form state belongs to this table. Writes before that stay off other tables. */
   const draftReadyFor = useRef<string | null>(null);
+  const pendingSaveTimer = useRef<number | null>(null);
+  const formEdited = useRef(false);
+  const appliedDraftKey = useRef('');
 
   const discountableItems = (orderLineItems ?? []).filter(
     (it) => it.id && (it.status == null || it.status !== 'Voided') && billedLineTotal(it) > 0,
@@ -328,22 +340,18 @@ export default function PaymentModal({
   const chargeVat = billedFromLines?.vat ?? vat;
   const chargeTotal = billedFromLines?.total ?? total;
 
-  useEffect(() => {
-    if (!isOpen) {
-      draftReadyFor.current = null;
-      return;
-    }
-    draftReadyFor.current = null;
-    void loadVenueRates().then(setRates);
-    const draft = readBillDiscount(tableId);
-    setSelectedMethods(['card']);
-    setTenderAmounts({});
-    setCashReceived('');
-    setCashReceivedRiel('');
-    setCardName('Visa');
-    setCardNumber('');
-    setRoomNumber('');
-    setEntType('');
+  const applyDraftToForm = (draft: BillDiscountDraft | undefined) => {
+    appliedDraftKey.current = JSON.stringify({
+      kinds: draft?.kinds ?? [],
+      discountTotal: draft?.discountTotal ?? '',
+      discountFood: draft?.discountFood ?? '',
+      discountDrink: draft?.discountDrink ?? '',
+      discountTotalPercent: draft?.discountTotalPercent ?? '',
+      discountFoodPercent: draft?.discountFoodPercent ?? '',
+      discountDrinkPercent: draft?.discountDrinkPercent ?? '',
+      itemDiscounts: draft?.itemDiscounts ?? {},
+      tip: draft?.tip ?? '',
+    });
     setTip(draft?.tip ?? '');
     setDiscountKinds((draft?.kinds ?? []) as DiscountKind[]);
     setDiscountTotal(draft?.discountTotal ?? '');
@@ -354,19 +362,67 @@ export default function PaymentModal({
     setDiscountDrinkPercent(draft?.discountDrinkPercent ?? '');
     setItemDiscountDrafts(draft?.itemDiscounts ?? {});
     setCarriedFromBillCheck(purpose === 'payment' && billDiscountHasValue(draft));
+  };
+
+  const persistPendingBill = async (draft: BillDiscountDraft) => {
+    try {
+      await ordersApi.savePendingBill(tableId, pendingFromDraft(draft));
+    } catch {
+      /* local draft still keeps this table until the next successful save */
+    }
+  };
+
+  useEffect(() => {
+    if (!isOpen) {
+      draftReadyFor.current = null;
+      setPendingReady(false);
+      return;
+    }
+    draftReadyFor.current = null;
+    formEdited.current = false;
+    setPendingReady(false);
+    void loadVenueRates().then(setRates);
+    const draft = readBillDiscount(tableId);
+    setSelectedMethods(['card']);
+    setTenderAmounts({});
+    setCashReceived('');
+    setCashReceivedRiel('');
+    setCardName('Visa');
+    setCardNumber('');
+    setRoomNumber('');
+    setEntType('');
+    applyDraftToForm(draft);
+    draftReadyFor.current = tableId;
     setFoodSubtotalCap(null);
     setDrinkSubtotalCap(null);
     setProcessing(false);
     setSuccess(false);
+
+    let cancelled = false;
+    void ordersApi.get(tableId)
+      .then((order) => {
+        if (cancelled) return;
+        const serverDraft = draftFromPending(order.pendingBill);
+        if (serverDraft && !formEdited.current) {
+          writeBillDiscount(tableId, serverDraft);
+          applyDraftToForm(serverDraft);
+        }
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (!cancelled) setPendingReady(true);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [isOpen, tableId, purpose]);
 
   useEffect(() => {
     if (!isOpen) return;
     if (draftReadyFor.current !== tableId) {
-      draftReadyFor.current = tableId;
       return;
     }
-    writeBillDiscount(tableId, {
+    const nextDraft: BillDiscountDraft = {
       kinds: discountKinds,
       discountTotal,
       discountFood,
@@ -376,7 +432,15 @@ export default function PaymentModal({
       discountDrinkPercent,
       itemDiscounts: itemDiscountDrafts,
       tip,
-    });
+    };
+    if (JSON.stringify(nextDraft) !== appliedDraftKey.current) {
+      formEdited.current = true;
+    }
+    writeBillDiscount(tableId, nextDraft);
+    if (pendingSaveTimer.current != null) window.clearTimeout(pendingSaveTimer.current);
+    pendingSaveTimer.current = window.setTimeout(() => {
+      void persistPendingBill(nextDraft);
+    }, 250);
     setCarriedFromBillCheck(purpose === 'payment' && billDiscountHasValue(readBillDiscount(tableId)));
   }, [
     isOpen,
@@ -544,21 +608,9 @@ export default function PaymentModal({
       itemDiscounts: itemDiscountDrafts,
       tip,
     };
-    const formOwnsTable = draftReadyFor.current === tableId;
-    if (formOwnsTable) writeBillDiscount(tableId, liveDraft);
-    const tableDraft = formOwnsTable
-      ? liveDraft
-      : (readBillDiscount(tableId) ?? {
-          kinds: [],
-          discountTotal: '',
-          discountFood: '',
-          discountDrink: '',
-          discountTotalPercent: '',
-          discountFoodPercent: '',
-          discountDrinkPercent: '',
-          itemDiscounts: {},
-          tip: '',
-        });
+    writeBillDiscount(tableId, liveDraft);
+    await persistPendingBill(liveDraft);
+    const tableDraft = liveDraft;
     const posted = priceTableDraft(
       tableDraft,
       orderLineItems ?? [],
@@ -718,6 +770,7 @@ export default function PaymentModal({
           discountFoodPercent: foodPercent,
           discountDrinkPercent: drinkPercent,
           ...(itemDiscounts.length > 0 ? { itemDiscounts } : {}),
+          kinds: tableDraft.kinds,
           ...(foodSubtotal != null ? { foodSubtotal } : {}),
           ...(drinkSubtotal != null ? { drinkSubtotal } : {}),
         });
@@ -1289,6 +1342,7 @@ export default function PaymentModal({
               onClick={handleProcess}
               disabled={
                 processing
+                || !pendingReady
                 || (!billCheck && amountDue > 0 && !cardReady)
                 || (!billCheck && amountDue > 0 && selectedMethods.includes('room') && !roomNumber.trim())
                 || (!billCheck && amountDue > 0 && selectedMethods.includes('ent') && !entType)

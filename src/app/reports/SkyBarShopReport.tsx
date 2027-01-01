@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { Eye, Printer, RotateCcw } from 'lucide-react';
+import { Eye, Pencil, Printer, RotateCcw } from 'lucide-react';
 import type { AnalyticsSummary, AnalyticsTransactionDetail, PaymentBreakdown } from '@/lib/api/types';
 import { receiptsApi } from '@/lib/api/client';
 import {
@@ -88,7 +88,9 @@ interface SkyBarShopReportProps {
   loading?: boolean;
   onViewOrder?: (paymentId: string) => void;
   onReopenOrder?: (row: ReportGridRow) => void;
+  onCorrectPayment?: (row: ReportGridRow) => void;
   canReprint?: boolean;
+  reopeningOrderId?: string;
   /** GET /analytics/summary mix — foodSales / drinkSales / freeQty */
   summaryMix?: Pick<AnalyticsSummary, 'foodSales' | 'drinkSales' | 'foodQty' | 'drinkQty' | 'freeQty'> | null;
 }
@@ -104,7 +106,9 @@ export default function SkyBarShopReport({
   loading,
   onViewOrder,
   onReopenOrder,
+  onCorrectPayment,
   canReprint = true,
+  reopeningOrderId,
   summaryMix,
 }: SkyBarShopReportProps) {
   const checks = uniqueChecks(orderDetails);
@@ -463,7 +467,7 @@ export default function SkyBarShopReport({
                     </th>
                   ))}
                   {onViewOrder ? (
-                    <th className={`${th} print:hidden w-24`} aria-label="Actions" />
+                    <th className={`${th} print:hidden w-28`} aria-label="Actions" />
                   ) : null}
                 </tr>
               </thead>
@@ -482,7 +486,15 @@ export default function SkyBarShopReport({
                   </tr>
                 ) : (
                   gridRows.map((row) => (
-                    <ReportGridRowView key={row.key} row={row} onViewOrder={onViewOrder} onReopenOrder={onReopenOrder} canReprint={canReprint} />
+                    <ReportGridRowView
+                      key={row.key}
+                      row={row}
+                      onViewOrder={onViewOrder}
+                      onReopenOrder={onReopenOrder}
+                      onCorrectPayment={onCorrectPayment}
+                      canReprint={canReprint}
+                      reopeningOrderId={reopeningOrderId}
+                    />
                   ))
                 )}
                 {gridRows.length > 0 && !loading ? (
@@ -552,12 +564,16 @@ function ReportGridRowView({
   row,
   onViewOrder,
   onReopenOrder,
+  onCorrectPayment,
   canReprint,
+  reopeningOrderId,
 }: {
   row: ReportGridRow;
   onViewOrder?: (paymentId: string) => void;
   onReopenOrder?: (row: ReportGridRow) => void;
+  onCorrectPayment?: (row: ReportGridRow) => void;
   canReprint?: boolean;
+  reopeningOrderId?: string;
 }) {
   const [printing, setPrinting] = useState(false);
   const showOrderFinancials =
@@ -659,14 +675,25 @@ function ReportGridRowView({
                 <Printer size={14} />
               </button>
               ) : null}
+              {row.orderId && onCorrectPayment ? (
+                <button
+                  type="button"
+                  title="Correct payment"
+                  onClick={() => onCorrectPayment(row)}
+                  className="inline-flex p-1 rounded hover:bg-gray-200"
+                >
+                  <Pencil size={14} />
+                </button>
+              ) : null}
               {row.orderId && onReopenOrder ? (
                 <button
                   type="button"
-                  title="Reopen or correct payment"
+                  title="Reopen order"
+                  disabled={reopeningOrderId === row.orderId}
                   onClick={() => onReopenOrder(row)}
-                  className="inline-flex p-1 rounded hover:bg-gray-200"
+                  className="inline-flex px-1.5 py-0.5 rounded text-[10px] font-semibold text-rose-600 hover:bg-rose-50 disabled:opacity-40"
                 >
-                  <RotateCcw size={14} />
+                  {reopeningOrderId === row.orderId ? '…' : 'Reopen'}
                 </button>
               ) : null}
             </div>

@@ -140,6 +140,10 @@ export default function StaffManagementPage() {
     }
 
     const pinEntered = form.pin.length > 0 || form.confirmPin.length > 0;
+    if (editingUser && pinEntered && !canPin) {
+      showToast('Staff PIN is not allowed', 'error');
+      return;
+    }
     // New staff always need a login PIN. Existing staff only validate when a PIN is typed.
     if (!editingUser || pinEntered) {
       if (!isValidPin(form.pin)) {

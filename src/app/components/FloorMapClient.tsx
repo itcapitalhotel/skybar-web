@@ -20,7 +20,7 @@ const GuestInfoModal = dynamic(() => import('./GuestInfoModal'));
 import { TableData, OrderItem, TableShape, ZoneLayoutObject, ZoneMeta, calcOrderTotal } from './floorData';
 import { tablesApi, ordersApi, zonesApi, bookingsApi, menuApi } from '@/lib/api/client';
 import { applyVenueRates, loadVenueRates, DEFAULT_VENUE_RATES } from '@/lib/venueRates';
-import { clearBillDiscount } from '@/lib/billDiscountDraft';
+import { clearBillDiscount, hydrateBillDiscount } from '@/lib/billDiscountDraft';
 import { getWsBaseUrl } from '@/lib/api/config';
 import type { TableData as ApiTableData, ZoneData, Booking } from '@/lib/api/types';
 import { applyBookingStatus, localDateString } from '@/lib/bookingTableStatus';
@@ -187,6 +187,7 @@ export default function FloorMapClient() {
   const bookingsSigRef = React.useRef('');
   const tablesReqRef = React.useRef(0);
   const pollBusyRef = React.useRef(false);
+  const reopenLandTriesRef = React.useRef(0);
   const reservedViewRef = React.useRef(new Map<string, TableData>());
   const wsPatchesRef = React.useRef(new Map<string, { status: TableData['status']; guests?: number; orderTotal?: number }>());
   const wsFrameRef = React.useRef(0);
@@ -374,6 +375,7 @@ export default function FloorMapClient() {
         ));
       }
       setTableOrderNotes(prev => ({ ...prev, [tableId]: order.note?.trim() ?? '' }));
+      hydrateBillDiscount(tableId, order.pendingBill);
     } catch {
       setTableOrders(prev => ({ ...prev, [tableId]: [] }));
       setTableOrderTotals(prev => {
@@ -547,6 +549,27 @@ export default function FloorMapClient() {
       fetchOrderForTable(selectedTable.id);
     }
   }, [selectedTable?.id, fetchOrderForTable]);
+
+  useEffect(() => {
+    const tableId = new URLSearchParams(window.location.search).get('table')?.trim();
+    if (!tableId) return;
+    const table = tables.find((row) => row.id === tableId);
+    const ready = table && (table.status === 'occupied' || table.status === 'bill');
+    if (!ready) {
+      if (reopenLandTriesRef.current < 8) {
+        reopenLandTriesRef.current += 1;
+        void fetchTables({ silent: true });
+      }
+      return;
+    }
+    reopenLandTriesRef.current = 0;
+    setSelectedTable(table);
+    if (table.zone) setZoneFilter(table.zone);
+    if (window.innerWidth < 1024) setOrderSheetOpen(true);
+    const url = new URL(window.location.href);
+    url.searchParams.delete('table');
+    window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
+  }, [tables, fetchTables]);
 
   // ── Update table status via API ────────────────────────────────────────────
   const updateTableStatus = useCallback(
@@ -860,6 +883,10 @@ export default function FloorMapClient() {
   };
 
   const handleOpenMenu = (table: TableData) => {
+    if (!hasAccess(role, 'pos.send_items')) {
+      toast.error('Send items is not allowed');
+      return;
+    }
     setMenuShowAll(false);
     setGuestInfoName('');
     setGuestInfoNote('');
@@ -886,6 +913,10 @@ export default function FloorMapClient() {
   // Open menu for an already-occupied table to add more items
   const handleAddMoreItems = () => {
     if (!selectedTable) return;
+    if (!hasAccess(role, 'pos.send_items')) {
+      toast.error('Send items is not allowed');
+      return;
+    }
     setMenuShowAll(true);
     setMenuTable(selectedTable);
   };
@@ -1027,7 +1058,7 @@ export default function FloorMapClient() {
 
   const handleSelectTable = (table: TableData | null) => {
     setSelectedTable(table);
-    if (!table || window.innerWidth >= 640) return;
+    if (!table || window.innerWidth >= 1024) return;
     if (editMode || table.status === 'occupied' || table.status === 'bill') {
       setOrderSheetOpen(true);
     }
@@ -1051,6 +1082,14 @@ export default function FloorMapClient() {
       document.body.style.overflow = previous;
     };
   }, [orderSheetOpen]);
+
+  useEffect(() => {
+    const closeSheetOnLaptop = () => {
+      if (window.innerWidth >= 1024) setOrderSheetOpen(false);
+    };
+    window.addEventListener('resize', closeSheetOnLaptop);
+    return () => window.removeEventListener('resize', closeSheetOnLaptop);
+  }, []);
 
   const forgetTables = (ids: string[]) => {
     if (ids.length === 0) return;
@@ -1168,35 +1207,37 @@ export default function FloorMapClient() {
 
   const renderOrderChrome = () => (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex flex-shrink-0 items-center justify-between gap-2 border-b border-border px-4 py-3">
-        <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+      <div className="flex flex-shrink-0 items-center justify-between gap-2 border-b border-border px-4 py-3 lg:px-2.5 lg:py-1.5">
+        <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground lg:text-[10px]">
           {editMode ? 'Edit table' : 'Check'}
         </span>
         {!editMode && (
-          <div className="flex min-w-0 flex-wrap items-center justify-end gap-2">
+          <div className="flex min-w-0 flex-wrap items-center justify-end gap-2 lg:gap-1">
             {selectedTable && (
-              <span className="text-xs text-muted-foreground">{currentItems.length} items</span>
+              <span className="text-xs text-muted-foreground lg:text-[10px]">{currentItems.length} items</span>
             )}
             {selectedTable && (selectedTable.status === 'occupied' || selectedTable.status === 'bill') && (
               <>
                 <button
                   type="button"
                   onClick={handleOpenAddGuests}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-sky-500/30 bg-sky-500/15 px-2.5 text-xs font-semibold text-sky-400 hover:bg-sky-500/25"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-sky-500/30 bg-sky-500/15 px-2.5 text-xs font-semibold text-sky-400 hover:bg-sky-500/25 lg:h-7 lg:gap-1 lg:px-1.5 lg:text-[10px]"
                   title="Add more guests to this table"
                 >
-                  <Users size={14} />
+                  <Users size={14} className="lg:h-3 lg:w-3" />
                   Add guests
                 </button>
+                {hasAccess(role, 'pos.send_items') ? (
                 <button
                   type="button"
                   onClick={handleAddMoreItems}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/15 px-2.5 text-xs font-semibold text-emerald-400 hover:bg-emerald-500/25"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/15 px-2.5 text-xs font-semibold text-emerald-400 hover:bg-emerald-500/25 lg:h-7 lg:gap-1 lg:px-1.5 lg:text-[10px]"
                   title="Add more items to this order"
                 >
-                  <Plus size={14} />
+                  <Plus size={14} className="lg:h-3 lg:w-3" />
                   Add items
                 </button>
+                ) : null}
               </>
             )}
           </div>
@@ -1254,7 +1295,7 @@ export default function FloorMapClient() {
         </div>
       )}
 
-      <div className="mx-auto flex min-h-0 w-full max-w-screen-2xl flex-1 flex-col gap-2 overflow-hidden px-3 pb-[max(6.5rem,env(safe-area-inset-bottom))] pt-2 sm:gap-4 sm:px-4 sm:pt-4 sm:pb-4 lg:px-6 xl:px-8">
+      <div className="mx-auto flex min-h-0 w-full max-w-screen-2xl flex-1 flex-col gap-2 overflow-hidden px-3 pb-[max(6.5rem,env(safe-area-inset-bottom))] pt-2 sm:gap-4 sm:px-4 sm:pt-4 lg:px-6 lg:pb-4 xl:px-8">
         {/* Quick Stats Bar */}
         <div className="flex items-center gap-2 md:gap-3 flex-wrap">
           <div className="flex items-center gap-1.5 px-2 py-1.5 rounded-lg bg-muted/30 border border-border">
@@ -1376,7 +1417,7 @@ export default function FloorMapClient() {
           </div>
         )}
 
-        <div className="flex min-h-0 flex-1 flex-col gap-3 md:gap-4 sm:flex-row">
+        <div className="flex min-h-0 flex-1 flex-col gap-3 md:gap-4 lg:flex-row">
           <div className="glass-card flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-border">
             <FloorCanvas
               tables={displayTables}
@@ -1395,14 +1436,14 @@ export default function FloorMapClient() {
             />
           </div>
 
-          <div className="glass-card hidden min-h-0 w-72 flex-shrink-0 flex-col self-stretch overflow-hidden rounded-2xl border border-border sm:flex lg:w-80 xl:w-96">
+          <div className="glass-card hidden min-h-0 w-64 flex-shrink-0 flex-col self-stretch overflow-hidden rounded-2xl border border-border lg:flex xl:w-72">
             {renderOrderChrome()}
           </div>
         </div>
       </div>
 
       {!orderSheetOpen && (
-        <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:hidden">
+        <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] lg:hidden">
           <button
             type="button"
             onClick={() => setOrderSheetOpen(true)}
@@ -1427,7 +1468,7 @@ export default function FloorMapClient() {
       )}
 
       {orderSheetOpen && (
-        <div className="fixed inset-x-0 bottom-0 top-14 z-30 flex flex-col justify-end sm:hidden">
+        <div className="fixed inset-x-0 bottom-0 top-14 z-30 flex flex-col justify-end lg:hidden">
           <button
             type="button"
             className="absolute inset-0 bg-black/45"

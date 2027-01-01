@@ -1,6 +1,6 @@
 import type { UserRole } from '@/lib/api/types';
 import { getAuthUser } from '@/lib/api/config';
-import { accessAssignmentsLoaded, hasAccess, ROUTE_ACCESS_RULE } from '@/lib/accessRules';
+import { accessAssignmentsLoaded, canOpenFloor, canOpenReports, hasAccess, ROUTE_ACCESS_RULE } from '@/lib/accessRules';
 
 export const PUBLIC_PATHS = new Set(['/login']);
 
@@ -76,6 +76,8 @@ export function canAccessRoute(
         : pathname === path || pathname.startsWith(`${path}/`);
 
     if (matches) {
+      if (path === '/') return canOpenFloor(role, assignments);
+      if (path === '/reports') return canOpenReports(role, assignments);
       const ruleId = ROUTE_ACCESS_RULE[path];
       if (ruleId) return hasAccess(role, ruleId, assignments);
       return ROUTE_ACCESS[path].includes(role);

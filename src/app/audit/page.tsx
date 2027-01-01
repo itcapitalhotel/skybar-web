@@ -16,6 +16,7 @@ import {
   AUDIT_ACTION_GROUPS,
   auditActionLabel,
   auditBadgeClass,
+  auditReason,
   dash,
   formatAuditTime,
   isAuditForbidden,
@@ -139,7 +140,6 @@ export default function AuditPage() {
 
   const openDetail = async (log: AuditLog) => {
     setOpenLog(log);
-    if (log.beforeJson || log.afterJson || log.voidItem) return;
     try {
       const full = await auditApi.get(log.id);
       setOpenLog(full);
@@ -171,7 +171,7 @@ export default function AuditPage() {
               Audit Log
             </h1>
             <p className="text-sm text-muted-foreground mt-0.5">
-              Who did what, when, and the data before and after. Times in {timezone} (business day 5:00 AM–5:00 AM).
+              Who did what, when, and what changed. Open a row for a readable record. Times in {timezone} (business day 5:00 AM–5:00 AM).
             </p>
           </div>
           <button
@@ -290,7 +290,7 @@ export default function AuditPage() {
                     <th className="text-left font-medium py-2.5 px-3">Action</th>
                     <th className="text-left font-medium py-2.5 px-3">Table</th>
                     <th className="text-left font-medium py-2.5 px-3">Order ID</th>
-                    <th className="text-left font-medium py-2.5 px-3 md:px-4">Details</th>
+                    <th className="text-left font-medium py-2.5 px-3 md:px-4">What happened</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -322,6 +322,9 @@ export default function AuditPage() {
                       <td className="py-2.5 px-3">{dash(log.orderId)}</td>
                       <td className="py-2.5 px-3 md:px-4">
                         <span className="line-clamp-2">{dash(log.summary)}</span>
+                        {auditReason(log) ? (
+                          <span className="block text-[11px] text-amber-300 mt-0.5">Reason: {auditReason(log)}</span>
+                        ) : null}
                       </td>
                     </tr>
                   ))}

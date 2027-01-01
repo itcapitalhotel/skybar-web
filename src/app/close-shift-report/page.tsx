@@ -11,6 +11,8 @@ import {
 } from '@/app/shift-cash-split-bill/components/shiftData';
 import { visibleTableLabel } from '@/lib/tableName';
 import { isEntMethod } from '@/lib/entPayment';
+import { useAuthRole } from '@/hooks/useAuthUser';
+import { hasAccess } from '@/lib/accessRules';
 
 const METHOD_COLORS: Record<string, string> = {
   Cash: 'text-emerald-400 bg-emerald-500/15 border-emerald-500/25',
@@ -40,6 +42,8 @@ function methodTone(method: string): string {
 }
 
 export default function CloseShiftReportPage() {
+  const role = useAuthRole();
+  const canCloseShift = hasAccess(role, 'shift.close');
   const [lockOpen, setLockOpen] = useState(false);
   const [locked, setLocked] = useState(false);
   const [shift, setShift] = useState<ShiftSummary>(EMPTY_SHIFT);
@@ -126,7 +130,7 @@ export default function CloseShiftReportPage() {
               <Printer size={15} />
               Print Report
             </button>
-            {!closeConfirmed ? (
+            {!closeConfirmed && canCloseShift ? (
               <button
                 onClick={() => setCloseConfirmed(true)}
                 className="flex items-center gap-2 px-4 py-2 rounded-lg bg-rose-500/15 border border-rose-500/30 text-rose-400 hover:bg-rose-500/25 text-sm font-semibold transition-all"
@@ -134,12 +138,12 @@ export default function CloseShiftReportPage() {
                 <ShieldCheck size={15} />
                 Close Shift
               </button>
-            ) : (
+            ) : closeConfirmed ? (
               <div className="flex items-center gap-2 px-4 py-2 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 text-sm font-semibold">
                 <CheckCircle2 size={15} />
                 Shift Closed
               </div>
-            )}
+            ) : null}
           </div>
         </div>
 

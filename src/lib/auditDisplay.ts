@@ -189,48 +189,252 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return isParsedJsonObject(value);
 }
 
+const FIELD_LABELS: Record<string, string> = {
+  paymentId: 'Payment',
+  orderId: 'Order',
+  tableId: 'Table',
+  table: 'Table',
+  tableLabel: 'Table',
+  guestCount: 'Guests',
+  covers: 'Guests',
+  orderTypeId: 'Order type',
+  orderTypeName: 'Order type',
+  completedAt: 'Closed at',
+  closedAt: 'Closed at',
+  openedAt: 'Opened at',
+  openedBy: 'Opened by',
+  unitPrice: 'Unit price',
+  cashTendered: 'Cash received',
+  roomNumber: 'Room',
+  entType: 'ENT type',
+  methodLabel: 'Payment method',
+  cardName: 'Card',
+  cardNumber: 'Card number',
+  discountTotalPercent: 'Bill discount %',
+  discountFoodPercent: 'Food discount %',
+  discountDrinkPercent: 'Drink discount %',
+  discountItems: 'Item discounts',
+  sourceOrderId: 'From order',
+  sourceTable: 'From table',
+  stockItemId: 'Stock item',
+  userId: 'Staff',
+  staffId: 'Staff',
+  staffName: 'Staff',
+  voidReason: 'Cancel reason',
+  voidedAt: 'Cancelled at',
+  voidedByStaffName: 'Cancelled by',
+  khmerName: 'Khmer name',
+  isActive: 'Active',
+  sortOrder: 'Sort order',
+  printerIp: 'Printer IP',
+  printerPort: 'Printer port',
+  serviceChargePercent: 'Service charge %',
+  vatPercent: 'VAT %',
+};
+
+const RULE_LABELS: Record<string, string> = {
+  'nav.floor': 'Floor Map',
+  'nav.split_merge': 'Split & Merge Bill',
+  'nav.reports': 'Reports',
+  'nav.audit': 'Audit',
+  'nav.bookings': 'Table Bookings',
+  'nav.post_items': 'Post Items',
+  'nav.staff': 'Staff',
+  'nav.analytics': 'Analytics',
+  'nav.admin_config': 'Admin Config',
+  'nav.zones': 'Zone management',
+  'nav.dashboard': 'Manager dashboard',
+  'nav.close_shift': 'Close shift',
+  'nav.api_spec': 'API spec',
+  'nav.void_report': 'Void report',
+  'nav.kds': 'Kitchen display',
+  'nav.stock': 'Stock',
+  'nav.roster': 'Weekly roster',
+  'nav.notifications': 'Notifications',
+  'pos.send_items': 'Send items',
+  'pos.update_item': 'Update item',
+  'pos.void': 'Void item',
+  'pos.clear_order': 'Clear table',
+  'pos.edit_floor': 'Edit floor',
+  'pos.add_table': 'Add tables',
+  'pos.delete_table': 'Delete table',
+  'pos.comp': 'Complimentary',
+  'pos.discount': 'Discount',
+  'pos.split': 'Split bill',
+  'pos.merge': 'Merge tables',
+  'pos.transfer': 'Transfer tables',
+  'pos.pay': 'Take payment',
+  'pos.ent': 'ENT payment',
+  'pos.print_bill': 'Print bill',
+  'pos.reprint': 'Reprint receipt',
+  'pos.reopen': 'Reopen order',
+  'pos.update_paid': 'Update paid order',
+  'pos.kds': 'Update kitchen tickets',
+  'bookings.write': 'Manage bookings',
+  'bookings.delete': 'Delete booking',
+  'catalog.manage': 'Edit menu',
+  'catalog.availability': 'Item availability',
+  'catalog.order_types': 'Order types',
+  'catalog.delete': 'Delete menu items',
+  'reports.print': 'Print reports',
+  'shift.open': 'Open shift',
+  'shift.close': 'Close shift action',
+  'shift.drawer': 'Count drawer',
+  'stock.count': 'Count stock',
+  'stock.manage': 'Manage stock',
+  'stock.delete': 'Delete stock',
+  'roster.manage': 'Manage roster',
+  'notifications.send': 'Send notification',
+  'staff.manage': 'Manage staff',
+  'staff.pin': 'Staff PIN',
+  'staff.password': 'Reset password',
+  'staff.delete': 'Delete staff',
+  'zones.admin': 'Create / delete zones',
+  'printers.manage': 'Manage printers',
+  'printers.delete': 'Remove printers',
+  'config.save': 'Save venue settings',
+};
+
+const MONEY_KEY = /(^|[._])(total|amount|price|tip|discount|cash|float|variance|subtotal|vat|deposit|change)([A-Z]|$)|unitPrice|cashTendered|openingFloat/i;
+const PERCENT_KEY = /percent|pct/i;
+const DATE_KEY = /(At|Date|Time)$|closedAt|openedAt|voidedAt|completedAt|paidAt|seatedAt/i;
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
+
+export function auditFieldLabel(key: string): string {
+  const leaf = key.includes('.') ? key.slice(key.lastIndexOf('.') + 1) : key;
+  if (FIELD_LABELS[leaf]) return FIELD_LABELS[leaf];
+  if (FIELD_LABELS[key]) return FIELD_LABELS[key];
+  const spaced = leaf
+    .replace(/[_-]+/g, ' ')
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!spaced) return key;
+  return spaced.charAt(0).toUpperCase() + spaced.slice(1);
+}
+
+export function looksLikeAuditJson(value: unknown): boolean {
+  if (typeof value !== 'string') return false;
+  const text = value.trim();
+  return (text.startsWith('{') && text.endsWith('}')) || (text.startsWith('[') && text.endsWith(']'));
+}
+
+function titleCaseToken(value: string): string {
+  return value
+    .replace(/[_-]+/g, ' ')
+    .toLowerCase()
+    .replace(/\b\w/g, (ch) => ch.toUpperCase());
+}
+
+function formatMoney(value: number): string {
+  return `$${value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+export function formatAuditScalar(
+  value: unknown,
+  key = '',
+  timezone?: string,
+): string {
+  if (value == null || value === '') return '—';
+  if (typeof value === 'boolean') return value ? 'Yes' : 'No';
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    if (PERCENT_KEY.test(key)) return `${value}%`;
+    if (MONEY_KEY.test(key)) return formatMoney(value);
+    return String(value);
+  }
+  if (typeof value === 'string') {
+    const text = value.trim();
+    if (!text) return '—';
+    if (RULE_LABELS[text]) return RULE_LABELS[text];
+    if (DATE_KEY.test(key) || ISO_DATE.test(text)) {
+      const formatted = formatAuditTime(text, timezone || 'Asia/Phnom_Penh');
+      if (formatted !== text) return formatted;
+    }
+    if (/^(true|false)$/i.test(text)) return /^true$/i.test(text) ? 'Yes' : 'No';
+    if (/^[A-Z][A-Z0-9_]+$/.test(text) && text.length > 2) return titleCaseToken(text);
+    if (/^(cash|card|qr|room|ent)$/i.test(text)) return text.toUpperCase() === 'QR' || text.toLowerCase() === 'qr' ? 'QR' : titleCaseToken(text);
+    const numeric = Number(text);
+    if (text !== '' && Number.isFinite(numeric) && MONEY_KEY.test(key) && /^-?\d+(\.\d+)?$/.test(text)) {
+      return formatMoney(numeric);
+    }
+    if (PERCENT_KEY.test(key) && Number.isFinite(numeric) && /^-?\d+(\.\d+)?$/.test(text)) {
+      return `${numeric}%`;
+    }
+    return text;
+  }
+  if (Array.isArray(value)) {
+    if (value.length === 0) return 'None';
+    if (value.every((row) => row == null || ['string', 'number', 'boolean'].includes(typeof row))) {
+      return value.map((row) => formatAuditScalar(row, key, timezone)).join(', ');
+    }
+    return `${value.length} ${value.length === 1 ? 'entry' : 'entries'}`;
+  }
+  if (isPlainObject(value)) {
+    const name = value.name ?? value.label ?? value.tableLabel ?? value.table;
+    if (typeof name === 'string' && name.trim()) return name.trim();
+    return 'Details';
+  }
+  return String(value);
+}
+
 export function flattenAudit(value: unknown, prefix = ''): Record<string, string> {
   const rows: Record<string, string> = {};
   if (value == null) return rows;
   if (Array.isArray(value) || !isPlainObject(value)) {
-    rows[prefix || 'value'] = formatScalar(value);
+    rows[prefix || 'value'] = formatAuditScalar(value, prefix);
     return rows;
   }
   for (const [key, nested] of Object.entries(value)) {
     const path = prefix ? `${prefix}.${key}` : key;
-    if (Array.isArray(nested) || !isPlainObject(nested)) {
-      rows[path] = formatScalar(nested);
+    if (Array.isArray(nested) || isPlainObject(nested)) {
+      rows[path] = formatAuditScalar(nested, path);
     } else {
-      Object.assign(rows, flattenAudit(nested, path));
+      rows[path] = formatAuditScalar(nested, path);
     }
   }
   return rows;
 }
 
 export function formatScalar(value: unknown): string {
-  if (value == null) return '—';
-  if (typeof value === 'string') return value;
-  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+  return formatAuditScalar(value);
+}
+
+export function auditValuesDiffer(before: unknown, after: unknown): boolean {
+  if (before === after) return false;
+  if (before == null && after == null) return false;
   try {
-    return JSON.stringify(value);
+    return JSON.stringify(before) !== JSON.stringify(after);
   } catch {
-    return String(value);
+    return String(before) !== String(after);
   }
 }
 
 export function changedAuditKeys(before: unknown, after: unknown): Set<string> {
-  const left = flattenAudit(before);
-  const right = flattenAudit(after);
+  const left = isPlainObject(before) ? before : {};
+  const right = isPlainObject(after) ? after : {};
   const keys = new Set([...Object.keys(left), ...Object.keys(right)]);
   const changed = new Set<string>();
   for (const key of keys) {
-    if ((left[key] ?? '') !== (right[key] ?? '')) changed.add(key);
+    if (auditValuesDiffer(left[key], right[key])) changed.add(key);
   }
   return changed;
 }
 
 export function isAuditForbidden(err: unknown): boolean {
   return err instanceof Error && /access denied|forbidden|403|permission/i.test(err.message);
+}
+
+/** Reopen reason lives on afterJson.reason. Void reason lives on voidItem.voidReason. */
+export function auditReason(log: AuditLog): string {
+  const voidReason = log.voidItem?.voidReason?.trim();
+  if (voidReason) return voidReason;
+  const after = parseAuditJson(log.afterJson);
+  if (isParsedJsonObject(after) && typeof after.reason === 'string') {
+    return after.reason.trim();
+  }
+  const summary = String(log.summary ?? '');
+  const match = summary.match(/\bReason:\s*(.+)$/i);
+  return match?.[1]?.trim() || '';
 }
 
 export function orderLinkLabel(log: AuditLog): string {

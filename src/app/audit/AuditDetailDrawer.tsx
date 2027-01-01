@@ -7,6 +7,7 @@ import {
   asAuditLineItems,
   auditActionLabel,
   auditBadgeClass,
+  auditReason,
   dash,
   formatAuditTime,
   isParsedJsonObject,
@@ -89,6 +90,13 @@ export default function AuditDetailDrawer({
             </section>
           ) : null}
 
+          {action === 'ORDER_REOPEN' ? (
+            <section className="rounded-xl border border-amber-500/25 bg-amber-500/5 p-3 space-y-1.5">
+              <p className="text-[10px] font-semibold uppercase tracking-wide text-amber-400">Reopen reason</p>
+              <p className="text-sm text-foreground">{dash(auditReason(log))}</p>
+            </section>
+          ) : null}
+
           {(action === 'ORDER_CLEAR' || action === 'ORDER_DELETE') && beforeObj ? (
             <section className="space-y-2">
               <p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">Cleared order</p>
@@ -111,8 +119,8 @@ export default function AuditDetailDrawer({
           ) : null}
 
           <section className="space-y-2">
-            <p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">Before / after</p>
-            <AuditDiff log={log} />
+            <p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">What changed</p>
+            <AuditDiff log={log} timezone={timezone} />
           </section>
 
           {log.orderId ? (

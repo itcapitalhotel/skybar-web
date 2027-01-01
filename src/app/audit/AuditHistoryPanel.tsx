@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { auditApi } from '@/lib/api/client';
 import type { AuditLog } from '@/lib/api/types';
-import { auditActionLabel, auditBadgeClass, formatAuditTime, isAuditForbidden } from '@/lib/auditDisplay';
+import { auditActionLabel, auditBadgeClass, auditReason, formatAuditTime, isAuditForbidden } from '@/lib/auditDisplay';
 import AuditDiff from '@/app/audit/AuditDiff';
 
 export default function AuditHistoryPanel({
@@ -82,10 +82,15 @@ export default function AuditHistoryPanel({
                     {log.staffName ? ` · ${log.staffName}` : ''}
                   </p>
                   {log.summary ? <p className="text-[11px] text-foreground/90 mt-0.5">{log.summary}</p> : null}
+                  {auditReason(log) ? (
+                    <p className="text-[11px] text-amber-300 mt-0.5">
+                      {String(log.action) === 'ORDER_REOPEN' ? 'Reopen reason' : 'Reason'}: {auditReason(log)}
+                    </p>
+                  ) : null}
                 </button>
                 {open ? (
                   <div className="px-3 pb-3">
-                    <AuditDiff log={log} />
+                    <AuditDiff log={log} timezone={timezone} />
                   </div>
                 ) : null}
               </li>

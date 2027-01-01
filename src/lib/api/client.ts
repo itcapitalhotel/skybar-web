@@ -110,7 +110,9 @@ let refreshInFlight: Promise<boolean> | null = null;
 
 function safeApiMessage(status: number, parsed: string, fallback: string): string {
   const text = parsed.trim();
-  if (!text || text.length > 240 || /\b(exception|stack trace|jdbc|sql|java\.|at com\.)\b/i.test(text)) {
+  const unsafe = /\b(exception|stack trace|jdbc|sql|java\.|at com\.)\b/i.test(text);
+  if (status === 403 && text && !unsafe) return text;
+  if (!text || text.length > 240 || unsafe) {
     if (status === 401) return 'Authentication required';
     if (status === 403) return 'Access denied';
     return fallback;
@@ -512,8 +514,15 @@ export const ordersApi = {
       amountDue: raw.amountDue != null || raw.amount_due != null
         ? Number(raw.amountDue ?? raw.amount_due)
         : undefined,
+      pendingBill: raw.pendingBill && typeof raw.pendingBill === 'object'
+        ? raw.pendingBill as TableOrder['pendingBill']
+        : raw.pending_bill && typeof raw.pending_bill === 'object'
+          ? raw.pending_bill as TableOrder['pendingBill']
+          : undefined,
     };
   },
+  savePendingBill: (tableId: string, data: TableOrder['pendingBill']) =>
+    put<TableOrder>(`/orders/${encodeURIComponent(tableId)}/pending-bill`, data ?? {}),
   addItems: async (tableId: string, data: AddOrderItemsRequest): Promise<AddOrderItemsResponse> => {
     const raw = await post<AddOrderItemsResponse>(`/orders/${tableId}/items`, data);
     return {
@@ -575,9 +584,13 @@ export const ordersApi = {
   /** Correct payment on a paid order. The order stays closed. */
   updateClosed: (orderId: string, data: UpdateClosedOrderRequest) =>
     patch<OrderDetailsResponse>(`/orders/${encodeURIComponent(orderId)}`, data),
-  /** Paid order returns to active. The old payment is removed. */
-  reopen: (orderId: string) =>
-    post<OrderDetailsResponse>(`/orders/${encodeURIComponent(orderId)}/reopen`),
+  /** Paid order returns to active. The old payment is removed. Reason is required. */
+  reopen: (orderId: string, data: { reason: string }) => {
+    const reason = String(data?.reason ?? '').trim();
+    if (!reason) return Promise.reject(new Error('Write a reason to reopen this order.'));
+    if (reason.length > 500) return Promise.reject(new Error('Reason must be 500 characters or fewer.'));
+    return post<OrderDetailsResponse>(`/orders/${encodeURIComponent(orderId)}/reopen`, { reason });
+  },
 };
 
 // ─── Bookings ─────────────────────────────────────────────────────────────────

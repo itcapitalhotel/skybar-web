@@ -10,6 +10,7 @@ import {
   normalizeAssignments,
   parseAccessRules,
   setLiveAccessAssignments,
+  withParentRules,
   type AccessRuleDef,
 } from '@/lib/accessRules';
 
@@ -79,7 +80,10 @@ export function StaffAccessRules() {
       if (!prev) return prev;
       const current = new Set(prev[role] ?? []);
       if (current.has(ruleId)) current.delete(ruleId);
-      else current.add(ruleId);
+      else {
+        current.add(ruleId);
+        for (const id of withParentRules([ruleId])) current.add(id);
+      }
       return { ...prev, [role]: [...current] };
     });
   };
@@ -94,7 +98,7 @@ export function StaffAccessRules() {
         if (on) current.add(id);
         else current.delete(id);
       }
-      return { ...prev, [role]: [...current] };
+      return { ...prev, [role]: on ? withParentRules([...current]) : [...current] };
     });
   };
 
@@ -105,7 +109,8 @@ export function StaffAccessRules() {
       const ids = rules.map((r) => r.id);
       const payload: Record<UserRole, string[]> = { ...assignments };
       for (const r of ACCESS_ROLES) {
-        payload[r] = (assignments[r] ?? []).filter((id) => ids.includes(id));
+        if (r === 'Admin') continue;
+        payload[r] = withParentRules((assignments[r] ?? []).filter((id) => ids.includes(id)));
       }
       payload.Admin = [...ids];
       const data = await accessRulesApi.save({ assignments: payload });
@@ -146,7 +151,7 @@ export function StaffAccessRules() {
         <div>
           <h2 className="text-lg font-semibold text-foreground">Staff access</h2>
           <p className="text-sm text-muted-foreground mt-1 max-w-2xl">
-            Choose a role, then tick the rules that role may use. Admin always has every rule.
+            Choose a role, then tick the rules that role may use. Action rules also tick the page they need, such as Reports and Floor Map for Reopen order. Admin always has every rule.
           </p>
         </div>
         <div className="flex items-center gap-2">

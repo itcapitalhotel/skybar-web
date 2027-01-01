@@ -53,6 +53,9 @@ export default function UserManagementPage() {
   const userRole = useAuthRole();
   const canDelete = hasAccess(userRole, 'staff.delete');
   const canManage = hasAccess(userRole, 'staff.manage');
+  const canPin = hasAccess(userRole, 'staff.pin');
+  const canPassword = hasAccess(userRole, 'staff.password');
+  const canResetCredential = canPin || canPassword;
   const [users, setUsers] = useState<StaffUser[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -102,6 +105,10 @@ export default function UserManagementPage() {
     const credential = form.password.trim();
     if (!editingUser && !/^\d{4,6}$/.test(credential)) {
       showToast('Enter a 4 to 6 digit PIN. That is what the login screen accepts.', 'error');
+      return;
+    }
+    if (editingUser && credential && !canResetCredential) {
+      showToast('PIN or password reset is not allowed', 'error');
       return;
     }
     if (editingUser && credential && !/^\d{4,6}$/.test(credential)) {
@@ -475,6 +482,7 @@ export default function UserManagementPage() {
               </div>
 
               {/* PIN / Password — required on create; optional reset on edit */}
+              {(!editingUser || canResetCredential) ? (
               <div>
                 <label className="block text-xs font-semibold text-muted-foreground mb-2 uppercase tracking-wider">
                   {editingUser ? 'Reset PIN / Password' : 'Login PIN *'}
@@ -502,6 +510,7 @@ export default function UserManagementPage() {
                   The login screen uses this PIN. It must be 4 to 6 digits.
                 </p>
               </div>
+              ) : null}
             </div>
 
             {/* Footer */}

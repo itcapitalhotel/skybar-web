@@ -602,6 +602,15 @@ const API_SECTIONS: Section[] = [
         auth: 'Bearer Token (Admin/Manager)',
       },
       {
+        method: 'POST',
+        path: '/api/orders/{orderId}/reopen',
+        description:
+          'Put a paid order back on the table. Requires Staff Access pos.reopen. Body **reason** is required (1–500 characters). The reason is written to the ORDER_REOPEN audit summary and afterJson.reason. Old payments are removed. Fails if the table already has another open order.',
+        requestBody: `{ "reason": "Wrong item" }`,
+        response: `// Same JSON as GET /api/orders/details/{orderId} with status active`,
+        auth: 'Bearer Token (pos.reopen)',
+      },
+      {
         method: 'DELETE',
         path: '/api/orders/{tableId}',
         description: 'Clear all items from a table order (after payment).',

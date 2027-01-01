@@ -9,12 +9,14 @@ import {
 } from 'lucide-react';
 import OrderDetailModal from '@/app/reports/OrderDetailModal';
 import ReopenOrderDialog from '@/app/reports/ReopenOrderDialog';
+import ReopenReasonDialog from '@/app/reports/ReopenReasonDialog';
 import SkyBarShopReport from '@/app/reports/SkyBarShopReport';
 import { buildMenuCategoryLookup, buildShopReportCsv, DEFAULT_REPORT_RATES, type ReportRates } from '@/app/reports/reportDocumentHelpers';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import DateRangePicker, { businessDateString, todayRange } from '@/components/DateRangePicker';
 import { useAuthRole } from '@/hooks/useAuthUser';
-import { hasAccess } from '@/lib/accessRules';
+import { canOpenFloor, hasAccess } from '@/lib/accessRules';
 import { canViewAudit } from '@/lib/navRoles';
 import { toast } from 'sonner';
 import { analyticsApi, configApi, menuApi, menuCategoryApi, ordersApi, tablesApi, zonesApi } from '@/lib/api/client';
@@ -412,12 +414,14 @@ function mergeTenders(
 }
 
 export default function ReportsPage() {
+  const router = useRouter();
   const role = useAuthRole();
   const showAudit = canViewAudit(role);
   const canPrintReports = hasAccess(role, 'reports.print');
   const canReopen = hasAccess(role, 'pos.reopen');
   const canUpdatePaid = hasAccess(role, 'pos.update_paid');
   const canReprint = hasAccess(role, 'pos.reprint');
+  const canUseFloor = canOpenFloor(role);
   const [lockOpen, setLockOpen] = useState(false);
   const [locked, setLocked] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -439,6 +443,9 @@ export default function ReportsPage() {
   const [loadingDetails, setLoadingDetails] = useState(false);
   const [detailRow, setDetailRow] = useState<OrderReportRow | null>(null);
   const [updateRow, setUpdateRow] = useState<ReportGridRow | null>(null);
+  const [reopenRow, setReopenRow] = useState<ReportGridRow | null>(null);
+  const [reopenError, setReopenError] = useState('');
+  const [reopeningOrderId, setReopeningOrderId] = useState('');
   const [zones, setZones] = useState<ZoneData[]>([]);
   const [printZoneId, setPrintZoneId] = useState('');
   const [reportPrinter, setReportPrinter] = useState({ name: '', ip: '', port: '9100' });
@@ -838,6 +845,47 @@ export default function ReportsPage() {
     }
   };
 
+  const goToReopenedTable = (tableId: string) => {
+    if (canUseFloor && tableId) {
+      router.push(`/?table=${encodeURIComponent(tableId)}`);
+      return;
+    }
+    toast.message(tableId
+      ? 'Order reopened. Open Floor Map and select the table.'
+      : 'Order reopened. Select the table on Floor Map.');
+  };
+
+  const handleQuickReopen = (row: ReportGridRow) => {
+    if (!row.orderId || reopeningOrderId) return;
+    setReopenError('');
+    setReopenRow(row);
+  };
+
+  const confirmQuickReopen = async (reason: string) => {
+    const row = reopenRow;
+    if (!row?.orderId || reopeningOrderId) return;
+    const trimmed = reason.trim();
+    if (!trimmed) {
+      setReopenError('Write a reason to reopen this order.');
+      return;
+    }
+    setReopeningOrderId(row.orderId);
+    setReopenError('');
+    try {
+      const reopened = await ordersApi.reopen(row.orderId, { reason: trimmed });
+      toast.success(`${row.tableLabel} is occupied again. Change the items, then pay once.`);
+      setReopenRow(null);
+      void loadReport();
+      goToReopenedTable((reopened.tableId || row.tableId || '').trim());
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Could not reopen this order.';
+      setReopenError(message);
+      toast.error(message);
+    } finally {
+      setReopeningOrderId('');
+    }
+  };
+
   if (locked) {
     return <LockModal isOpen={lockOpen} onClose={() => { setLockOpen(false); setLocked(false); }} onUnlock={() => { setLockOpen(false); setLocked(false); }} />;
   }
@@ -995,8 +1043,10 @@ export default function ReportsPage() {
             const row = orderRows.find((o) => o.paymentId === paymentId);
             if (row) setDetailRow(row);
           }}
-          onReopenOrder={canReopen || canUpdatePaid ? (row) => setUpdateRow(row) : undefined}
+          onReopenOrder={canReopen ? (row) => { void handleQuickReopen(row); } : undefined}
+          onCorrectPayment={canUpdatePaid ? (row) => setUpdateRow(row) : undefined}
           canReprint={canReprint}
+          reopeningOrderId={reopeningOrderId}
         />
 
         {/* Staff performance (screen only) */}
@@ -1090,6 +1140,24 @@ export default function ReportsPage() {
           paymentId={updateRow.paymentId}
           onClose={() => setUpdateRow(null)}
           onChanged={() => { void loadReport(); }}
+          onReopened={(tableId) => {
+            setUpdateRow(null);
+            goToReopenedTable(tableId);
+          }}
+        />
+      ) : null}
+
+      {reopenRow?.orderId ? (
+        <ReopenReasonDialog
+          tableLabel={reopenRow.tableLabel}
+          busy={Boolean(reopeningOrderId)}
+          error={reopenError}
+          onClose={() => {
+            if (reopeningOrderId) return;
+            setReopenRow(null);
+            setReopenError('');
+          }}
+          onConfirm={(reason) => { void confirmQuickReopen(reason); }}
         />
       ) : null}
 

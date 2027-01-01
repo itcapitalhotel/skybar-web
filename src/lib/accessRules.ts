@@ -130,6 +130,71 @@ export const DEFAULT_ACCESS_ASSIGNMENTS: Record<UserRole, string[]> = Object.fro
   ]),
 ) as Record<UserRole, string[]>;
 
+/** Turning a child action on also ticks the page that action needs. */
+export const ACCESS_PARENT_RULES: Record<string, string[]> = {
+  'pos.send_items': ['nav.floor'],
+  'pos.update_item': ['nav.floor'],
+  'pos.void': ['nav.floor'],
+  'pos.clear_order': ['nav.floor'],
+  'pos.edit_floor': ['nav.floor'],
+  'pos.add_table': ['nav.floor'],
+  'pos.delete_table': ['nav.floor'],
+  'pos.comp': ['nav.floor'],
+  'pos.discount': ['nav.floor'],
+  'pos.split': ['nav.floor', 'nav.split_merge'],
+  'pos.merge': ['nav.floor', 'nav.split_merge'],
+  'pos.transfer': ['nav.floor'],
+  'pos.pay': ['nav.floor'],
+  'pos.ent': ['nav.floor'],
+  'pos.print_bill': ['nav.floor'],
+  'pos.reprint': ['nav.reports'],
+  'pos.reopen': ['nav.reports', 'nav.floor'],
+  'pos.update_paid': ['nav.reports'],
+  'pos.kds': ['nav.kds'],
+  'bookings.write': ['nav.bookings'],
+  'bookings.delete': ['nav.bookings'],
+  'catalog.manage': ['nav.post_items'],
+  'catalog.availability': ['nav.post_items'],
+  'catalog.order_types': ['nav.post_items'],
+  'catalog.delete': ['nav.post_items'],
+  'reports.print': ['nav.reports'],
+  'shift.open': ['nav.close_shift'],
+  'shift.close': ['nav.close_shift'],
+  'shift.drawer': ['nav.close_shift'],
+  'stock.count': ['nav.stock'],
+  'stock.manage': ['nav.stock'],
+  'stock.delete': ['nav.stock'],
+  'roster.manage': ['nav.roster'],
+  'notifications.send': ['nav.notifications'],
+  'staff.manage': ['nav.staff'],
+  'staff.pin': ['nav.staff'],
+  'staff.password': ['nav.staff'],
+  'staff.delete': ['nav.staff'],
+  'zones.admin': ['nav.zones'],
+  'printers.manage': ['nav.admin_config'],
+  'printers.delete': ['nav.admin_config'],
+  'config.save': ['nav.admin_config'],
+};
+
+export function withParentRules(ids: string[]): string[] {
+  const next = new Set(ids);
+  for (const id of ids) {
+    for (const parent of ACCESS_PARENT_RULES[id] ?? []) next.add(parent);
+  }
+  return [...next];
+}
+
+export function canOpenReports(role: UserRole | undefined, assignments?: Record<UserRole, string[]>): boolean {
+  return hasAccess(role, 'nav.reports', assignments)
+    || hasAccess(role, 'pos.reopen', assignments)
+    || hasAccess(role, 'pos.update_paid', assignments)
+    || hasAccess(role, 'pos.reprint', assignments);
+}
+
+export function canOpenFloor(role: UserRole | undefined, assignments?: Record<UserRole, string[]>): boolean {
+  return hasAccess(role, 'nav.floor', assignments) || hasAccess(role, 'pos.reopen', assignments);
+}
+
 export const ROUTE_ACCESS_RULE: Record<string, string> = {
   '/': 'nav.floor',
   '/shift-cash-split-bill': 'nav.split_merge',
@@ -203,8 +268,7 @@ export function hasAccess(
 ): boolean {
   if (!role) return false;
   if (role === 'Admin') return true;
-  const matrix = assignments ?? liveAssignments;
-  if (!matrix) return false;
+  const matrix = assignments ?? liveAssignments ?? DEFAULT_ACCESS_ASSIGNMENTS;
   return (matrix[role] ?? []).includes(ruleId);
 }
 

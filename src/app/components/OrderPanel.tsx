@@ -107,12 +107,12 @@ export default function OrderPanel({
 
   if (!table) {
     return (
-      <div className="flex flex-col items-center justify-center h-full text-center px-6 py-12">
-        <div className="w-14 h-14 rounded-2xl bg-muted/30 border border-border flex items-center justify-center mb-4">
-          <FileText size={22} className="text-muted-foreground" />
+      <div className="flex flex-col items-center justify-center h-full text-center px-6 py-12 lg:px-4 lg:py-8">
+        <div className="w-14 h-14 rounded-2xl bg-muted/30 border border-border flex items-center justify-center mb-4 lg:mb-3 lg:h-10 lg:w-10 lg:rounded-xl">
+          <FileText size={22} className="text-muted-foreground lg:h-4 lg:w-4" />
         </div>
-        <p className="text-sm font-semibold text-foreground mb-2">No Table Selected</p>
-        <p className="text-xs text-muted-foreground">Tap a table on the floor map to view its order and checkout</p>
+        <p className="text-sm font-semibold text-foreground mb-2 lg:mb-1 lg:text-xs">No Table Selected</p>
+        <p className="text-xs text-muted-foreground lg:text-[10px]">Tap a table on the floor map to view its order and checkout</p>
       </div>
     );
   }
@@ -132,6 +132,7 @@ export default function OrderPanel({
   const canPay = hasAccess(role, 'pos.pay');
   const canVoid = hasAccess(role, 'pos.void');
   const canUpdateItem = hasAccess(role, 'pos.update_item');
+  const canSendItems = hasAccess(role, 'pos.send_items');
   const canClear = hasAccess(role, 'pos.clear_order');
   const canTransfer = hasAccess(role, 'pos.transfer');
   const canPrintBill = hasAccess(role, 'pos.print_bill');
@@ -236,12 +237,12 @@ export default function OrderPanel({
   return (
     <div className="flex flex-col h-full min-h-0 overflow-hidden">
       {/* Panel Header */}
-      <div className="px-4 py-3 border-b border-border flex-shrink-0">
-        <div className="flex items-start justify-between gap-3 mb-2">
+      <div className="px-4 py-3 border-b border-border flex-shrink-0 lg:px-2.5 lg:py-2">
+        <div className="flex items-start justify-between gap-3 mb-2 lg:mb-1 lg:gap-2">
           <div className="min-w-0">
-            <h3 className="text-base font-semibold text-foreground truncate">{table.label}</h3>
-            <div className="flex items-center gap-2 text-xs text-muted-foreground mt-0.5">
-              <span className="flex items-center gap-1"><Users size={12} />{table.guests} guests</span>
+            <h3 className="text-base font-semibold text-foreground truncate lg:text-sm">{table.label}</h3>
+            <div className="flex items-center gap-2 text-xs text-muted-foreground mt-0.5 lg:gap-1.5 lg:text-[10px]">
+              <span className="flex items-center gap-1"><Users size={12} className="lg:h-2.5 lg:w-2.5" />{table.guests} guests</span>
               {staffName ? (
                 <>
                   <span>·</span>
@@ -250,7 +251,7 @@ export default function OrderPanel({
               ) : null}
             </div>
             {depositBadge ? (
-              <p className="mt-1.5 inline-flex max-w-full truncate rounded-md border border-amber-500/30 bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold text-amber-400">
+              <p className="mt-1.5 inline-flex max-w-full truncate rounded-md border border-amber-500/30 bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold text-amber-400 lg:mt-1 lg:px-1.5 lg:text-[10px]">
                 {depositBadge}
               </p>
             ) : null}
@@ -268,19 +269,19 @@ export default function OrderPanel({
                 }
                 onOpenTransfer();
               }}
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-muted/50 px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:border-primary/50 hover:text-foreground"
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-muted/50 px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:border-primary/50 hover:text-foreground lg:h-7 lg:gap-1 lg:px-1.5 lg:text-[10px]"
               title="Move check to another table"
             >
-              <ArrowLeftRight size={14} />
+              <ArrowLeftRight size={14} className="lg:h-3 lg:w-3" />
               <span>Move</span>
             </button>
             ) : null}
             {activeItems.length === 0 && canClear ? (
               <button
                 onClick={() => { void onClearTable(); }}
-                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-rose-500/20 bg-rose-500/10 px-2.5 text-xs font-medium text-rose-400 transition-colors hover:bg-rose-500/20"
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-rose-500/20 bg-rose-500/10 px-2.5 text-xs font-medium text-rose-400 transition-colors hover:bg-rose-500/20 lg:h-7 lg:gap-1 lg:px-1.5 lg:text-[10px]"
               >
-                <Trash2 size={14} />
+                <Trash2 size={14} className="lg:h-3 lg:w-3" />
                 Clear
               </button>
             ) : null}
@@ -289,7 +290,7 @@ export default function OrderPanel({
 
         {/* Min Spend Warning */}
         {minSpendGap > 0 && (
-          <div className="flex items-center gap-2 p-2 rounded-lg bg-amber-500/10 border border-amber-500/20 text-xs text-amber-400">
+          <div className="flex items-center gap-2 p-2 rounded-lg bg-amber-500/10 border border-amber-500/20 text-xs text-amber-400 lg:gap-1.5 lg:p-1.5 lg:text-[10px]">
             <AlertTriangle size={11} />
             <span>${minSpendGap.toFixed(2)} below ${Number(table.minSpend).toFixed(2)} min spend</span>
           </div>
@@ -297,10 +298,10 @@ export default function OrderPanel({
       </div>
 
       {/* Items List — scrolls so totals / Pay Now stay visible */}
-      <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain scrollbar-thin px-3 py-2 space-y-1.5">
+      <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain scrollbar-thin px-3 py-2 space-y-1.5 lg:space-y-1 lg:px-2 lg:py-1.5">
         {activeItems.length === 0 ? (
-          <div className="text-center py-8">
-            <p className="text-xs text-muted-foreground">No items ordered yet</p>
+          <div className="text-center py-8 lg:py-5">
+            <p className="text-xs text-muted-foreground lg:text-[10px]">No items ordered yet</p>
           </div>
         ) : (
           activeItems.map(item => {
@@ -308,22 +309,26 @@ export default function OrderPanel({
             return (
               <div
                 key={item.id}
-                className={`rounded-xl border border-border/80 bg-background/40 p-3 ${
+                className={`rounded-xl border border-border/80 bg-background/40 p-3 lg:rounded-lg lg:p-2 ${
                   item.status === 'Voided' ? 'opacity-40' : ''
                 }`}
               >
-                <div className="flex items-start justify-between gap-3">
+                <div className="flex items-start justify-between gap-3 lg:gap-2">
                   <div className="min-w-0">
-                    <p className="text-sm font-medium leading-snug text-foreground break-words">
-                      {item.status === 'Voided' || !onIncreaseItem || !canUpdateItem ? (
+                    <p className="text-sm font-medium leading-snug text-foreground break-words lg:text-xs">
+                      {item.status === 'Voided' || !onIncreaseItem || !canSendItems ? (
                         <span className="font-semibold text-muted-foreground text-tabular">{item.qty}× </span>
                       ) : null}
-                      <BilingualItemName name={item.name} khmerName={item.khmerName} />
+                      <BilingualItemName
+                        name={item.name}
+                        khmerName={item.khmerName}
+                        khmerClassName="block leading-snug text-primary lg:text-[11px]"
+                      />
                     </p>
                     {item.setItems?.length ? (
-                      <ul className="mt-1 space-y-0.5 pl-3 border-l border-border/70">
+                      <ul className="mt-1 space-y-0.5 pl-3 border-l border-border/70 lg:mt-0.5 lg:pl-2">
                         {item.setItems.map((pick, i) => (
-                          <li key={`${item.id}-set-${pick.menuItemId}-${i}`} className="text-[11px] text-muted-foreground">
+                          <li key={`${item.id}-set-${pick.menuItemId}-${i}`} className="text-[11px] text-muted-foreground lg:text-[10px]">
                             {(pick.qty * item.qty)}× {pick.name || pick.menuItemId}
                             {pick.size ? ` · ${pick.size}` : ''}
                             {courseLabel(parseMenuCourse(pick.course)) ? (
@@ -335,9 +340,9 @@ export default function OrderPanel({
                         ))}
                       </ul>
                     ) : null}
-                    <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                    <div className="mt-1.5 flex flex-wrap items-center gap-1.5 lg:mt-1 lg:gap-1">
                       {item.size ? (
-                        <span className="rounded-md border border-primary/20 bg-primary/10 px-1.5 py-0.5 text-[11px] font-medium text-primary">
+                        <span className="rounded-md border border-primary/20 bg-primary/10 px-1.5 py-0.5 text-[11px] font-medium text-primary lg:px-1 lg:py-px lg:text-[10px]">
                           {item.size}
                         </span>
                       ) : null}
@@ -357,7 +362,7 @@ export default function OrderPanel({
                       </span>
                     </div>
                   </div>
-                  <span className="shrink-0 text-sm font-semibold tabular-nums text-foreground">
+                  <span className="shrink-0 text-sm font-semibold tabular-nums text-foreground lg:text-xs">
                     ${billedLineTotal(item).toFixed(2)}
                   </span>
                 </div>
@@ -387,16 +392,16 @@ export default function OrderPanel({
                     }}
                   />
                 ) : item.notes ? (
-                  <p className="mt-2 text-xs italic text-amber-400">Note: {item.notes}</p>
+                  <p className="mt-2 text-xs italic text-amber-400 lg:mt-1 lg:text-[10px]">Note: {item.notes}</p>
                 ) : null}
                 {item.status !== 'Voided' && (
-                  <div className="mt-2.5 flex items-center justify-between gap-2">
-                    {onIncreaseItem && onDecreaseItem && (canUpdateItem || canVoid) ? (
+                  <div className="mt-2.5 flex items-center justify-between gap-2 lg:mt-1.5 lg:gap-1">
+                    {onIncreaseItem && onDecreaseItem && (canSendItems || canVoid) ? (
                       <div className="inline-flex items-center overflow-hidden rounded-lg border border-border">
                         {canVoid ? (
                         <button
                           type="button"
-                          className="flex h-10 w-10 items-center justify-center text-muted-foreground hover:bg-muted hover:text-foreground"
+                          className="flex h-10 w-10 items-center justify-center text-muted-foreground hover:bg-muted hover:text-foreground lg:h-7 lg:w-7"
                           onClick={() => {
                             setDecreaseTarget(item);
                             setDecreaseQty('1');
@@ -404,23 +409,23 @@ export default function OrderPanel({
                           }}
                           aria-label="Decrease quantity"
                         >
-                          <Minus size={16} />
+                          <Minus size={16} className="lg:h-3 lg:w-3" />
                         </button>
-                        ) : <span className="w-10" />}
-                        <span className="w-8 text-center text-sm font-semibold tabular-nums">{item.qty}</span>
-                        {canUpdateItem ? (
+                        ) : null}
+                        <span className="w-8 text-center text-sm font-semibold tabular-nums lg:w-6 lg:text-xs">{item.qty}</span>
+                        {canSendItems ? (
                         <button
                           type="button"
-                          className="flex h-10 w-10 items-center justify-center text-muted-foreground hover:bg-muted hover:text-foreground"
+                          className="flex h-10 w-10 items-center justify-center text-muted-foreground hover:bg-muted hover:text-foreground lg:h-7 lg:w-7"
                           onClick={() => {
                             setIncreaseTarget(item);
                             setIncreaseQty('1');
                           }}
                           aria-label="Increase quantity"
                         >
-                          <Plus size={16} />
+                          <Plus size={16} className="lg:h-3 lg:w-3" />
                         </button>
-                        ) : <span className="w-10" />}
+                        ) : null}
                       </div>
                     ) : <span />}
                     {canVoid ? (
@@ -430,13 +435,13 @@ export default function OrderPanel({
                         setVoidTarget(item);
                         setVoidReason('');
                       }}
-                      className="inline-flex h-10 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-muted-foreground hover:bg-rose-500/10 hover:text-rose-400"
+                      className="inline-flex h-10 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-muted-foreground hover:bg-rose-500/10 hover:text-rose-400 lg:h-7 lg:gap-1 lg:px-1.5 lg:text-[10px]"
                       title="Remove item"
                     >
-                      <XCircle size={15} />
+                      <XCircle size={15} className="lg:h-3 lg:w-3" />
                       Void
                     </button>
-                    ) : <span />}
+                    ) : null}
                   </div>
                 )}
               </div>
@@ -447,30 +452,30 @@ export default function OrderPanel({
 
       {/* Totals + Pay Now — pinned footer (always visible on iPad) */}
       <div className="flex-shrink-0 border-t border-border bg-background/95 backdrop-blur-sm">
-        <div className="px-4 py-2.5 space-y-1">
-          <div className="flex justify-between text-xs text-muted-foreground">
+        <div className="px-4 py-2.5 space-y-1 lg:px-2.5 lg:py-1.5 lg:space-y-0.5">
+          <div className="flex justify-between text-xs text-muted-foreground lg:text-[10px]">
             <span>Subtotal</span>
             <span className="text-tabular">${subtotal.toFixed(2)}</span>
           </div>
-          <div className="flex justify-between text-xs text-muted-foreground">
+          <div className="flex justify-between text-xs text-muted-foreground lg:text-[10px]">
             <span>Service Charge ({rates.serviceChargePercent}%)</span>
             <span className="text-tabular">${serviceCharge.toFixed(2)}</span>
           </div>
-          <div className="flex justify-between text-xs text-muted-foreground">
+          <div className="flex justify-between text-xs text-muted-foreground lg:text-[10px]">
             <span>VAT ({rates.vatPercent}%)</span>
             <span className="text-tabular">${vat.toFixed(2)}</span>
           </div>
-          <div className="flex justify-between text-sm font-bold text-foreground pt-1.5 border-t border-border">
+          <div className="flex justify-between text-sm font-bold text-foreground pt-1.5 border-t border-border lg:pt-1 lg:text-xs">
             <span>Total</span>
             <span className="text-tabular text-primary">${total.toFixed(2)}</span>
           </div>
           {depositAmount > 0 ? (
             <>
-              <div className="flex justify-between text-xs text-amber-400">
+              <div className="flex justify-between text-xs text-amber-400 lg:text-[10px]">
                 <span>Deposit{depositMethodLabel(table.depositMethod) ? ` ${depositMethodLabel(table.depositMethod)}` : ''}</span>
                 <span className="text-tabular">−${depositAmount.toFixed(2)}</span>
               </div>
-              <div className="flex justify-between text-sm font-bold text-foreground">
+              <div className="flex justify-between text-sm font-bold text-foreground lg:text-xs">
                 <span>Amount due</span>
                 <span className="text-tabular text-primary">${amountDue.toFixed(2)}</span>
               </div>
@@ -478,15 +483,15 @@ export default function OrderPanel({
           ) : null}
         </div>
 
-        <div className="space-y-2 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-1">
-          <div className={`grid gap-2 ${canSplit && canPrintBill ? 'grid-cols-2' : 'grid-cols-1'}`}>
+        <div className="space-y-2 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-1 lg:space-y-1.5 lg:px-2 lg:pb-2">
+          <div className={`grid gap-2 lg:gap-1.5 ${canSplit && canPrintBill ? 'grid-cols-2' : 'grid-cols-1'}`}>
             {canSplit && (
               <button
                 onClick={onOpenSplit}
                 disabled={activeItems.length === 0}
-                className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-border bg-muted/50 text-sm font-medium text-foreground transition-colors hover:border-primary/40 disabled:opacity-40"
+                className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-border bg-muted/50 text-sm font-medium text-foreground transition-colors hover:border-primary/40 disabled:opacity-40 lg:h-8 lg:gap-1 lg:rounded-lg lg:text-xs"
               >
-                <SplitSquareHorizontal size={16} />
+                <SplitSquareHorizontal size={16} className="lg:h-3.5 lg:w-3.5" />
                 Split
               </button>
             )}
@@ -495,9 +500,9 @@ export default function OrderPanel({
               type="button"
               disabled={activeItems.length === 0}
               onClick={onOpenBillCheck}
-              className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/15 text-sm font-medium text-amber-400 transition-colors hover:bg-amber-500/25 disabled:cursor-not-allowed disabled:opacity-40"
+              className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/15 text-sm font-medium text-amber-400 transition-colors hover:bg-amber-500/25 disabled:cursor-not-allowed disabled:opacity-40 lg:h-8 lg:gap-1 lg:rounded-lg lg:text-xs"
             >
-              <Printer size={16} />
+              <Printer size={16} className="lg:h-3.5 lg:w-3.5" />
               Print bill
             </button>
             ) : null}
@@ -507,9 +512,9 @@ export default function OrderPanel({
             <button
               onClick={onOpenPayment}
               disabled={activeItems.length === 0}
-              className="btn-primary flex h-12 w-full items-center justify-center gap-2 rounded-xl text-base font-semibold disabled:cursor-not-allowed disabled:opacity-40"
+              className="btn-primary flex h-12 w-full items-center justify-center gap-2 rounded-xl text-base font-semibold disabled:cursor-not-allowed disabled:opacity-40 lg:h-9 lg:gap-1.5 lg:rounded-lg lg:text-sm"
             >
-              <CreditCard size={18} />
+              <CreditCard size={18} className="lg:h-3.5 lg:w-3.5" />
               Pay ${amountDue.toFixed(2)}
             </button>
           )}
@@ -774,7 +779,7 @@ function NoteField({
           (e.currentTarget as HTMLInputElement).blur();
         }
       }}
-      className="mt-2 w-full rounded-lg border border-border bg-muted/40 px-2.5 py-2 text-xs text-foreground placeholder:text-muted-foreground focus:border-primary/50 focus:outline-none disabled:opacity-60"
+      className="mt-2 w-full rounded-lg border border-border bg-muted/40 px-2.5 py-2 text-xs text-foreground placeholder:text-muted-foreground focus:border-primary/50 focus:outline-none disabled:opacity-60 lg:mt-1.5 lg:px-2 lg:py-1 lg:text-[10px]"
     />
   );
 }
